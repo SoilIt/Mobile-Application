@@ -1,59 +1,84 @@
-# Soilit: Soil Detection using Machine Learning and Cloud Computing Android Application
+# SoilIt v2.0 — Precision Soil Intelligence (Android Kotlin + Compose)
 
-![Soilit Logo](app/src/main/res/drawable/logo.png)
+<p align="center">
+  <img src="app/src/main/res/drawable/logo.png" width="120" alt="SoilIt Logo" />
+</p>
 
-Welcome to the Soilit Android application! This project utilizes machine learning and cloud computing to detect soil properties and provide analysis on Android devices.
+**SoilIt v2.0** is a complete architectural, visual, and functional redesign of the SoilIt Android application built with **Kotlin 2.0**, **Jetpack Compose (Material 3)**, **CameraX**, **TensorFlow Lite**, **Room**, **DataStore**, and **WorkManager**.
 
-## Overview
+---
 
-Soilit is an Android application designed to help users analyze soil properties using machine learning algorithms and cloud computing. The application allows users to capture soil images using their smartphone's camera and provides instant analysis and insights about the soil composition, fertility, moisture content, and more.
+## What's New in v2.0
 
-## Features
+### 1. Hybrid AI Inference Engine & Periodic OTA Model Updates
+- **On-Device TFLite (`MobileNetV2`, 11 Indonesian soil classes)** with XNNPACK multi-threaded acceleration, EXIF-aware center cropping, Top-5 probability breakdown, and inference latency telemetry — works **100% offline** in the field.
+- **3 Flexible Inference Modes** switchable live in the **AI Model Hub**:
+  - **On-Device TFLite**: Fast local edge inference on the phone.
+  - **Hybrid Auto**: Runs on-device TFLite first; automatically escalates low-confidence predictions to a configurable Cloud Inference API when online (with seamless offline fallback).
+  - **Cloud API**: Sends soil images to your deployed ML inference endpoint (`/predict`) with automatic fallback to on-device TFLite if offline.
+- **Periodic OTA Model Updates (`ModelUpdateManager` + `WorkManager`)**:
+  - Checks a configurable JSON **Model Registry Manifest** (see [`docs/model_manifest.example.json`](docs/model_manifest.example.json)).
+  - Streams `.tflite` + `labels.txt` updates with live progress, verifies **SHA-256 integrity**, runs a **TFLite dry-run tensor validation**, and **atomically swaps** the active model with zero app reinstall.
+  - Supports **Daily / Weekly / Manual** background sync (with Wi-Fi-only toggle), **1-tap Local `.tflite` File Import** from device storage, and **1-tap Rollback to Bundled Model**.
 
-- Soil image capture using the smartphone's camera.
-- Machine learning algorithms for soil analysis.
-- Cloud computing for data processing and analysis.
-- Real-time soil property results and recommendations.
-- User-friendly interface and intuitive design.
+### 2. Complete Indonesian Soil Atlas (11 Soils & 220 Curated Crops)
+- Full bilingual (**Bahasa Indonesia & English**) scientific profiles for all 11 Indonesian soil classes (`Aluvial`, `Gambut`, `Humus`, `Kapur`, `Laterit`, `Liat`, `Litosol`, `Organosol`, `Pasir`, `Regosol`, `Vulkanik`).
+- Includes all **220 curated crop recommendations** from [`SoilIt/Machine-Learning-Application`](https://github.com/SoilIt/Machine-Learning-Application) with search, category filters, water need, harvest cycle, pH range, NPK baseline, and 4-step conditioning plans.
 
-## Screenshots
+### 3. Precision Agronomic Calculator Suite
+- **NPK & Organic Fertilizer Dosage Calculator** (Urea, SP-36, KCl, Compost + split-application schedule adjusted by soil fertility).
+- **Soil pH Amendment Calculator** (Dolomite Lime for acidic soils vs Elemental Sulfur for alkaline soils, scaled by soil buffer capacity).
+- **Precision Irrigation Calculator** (Daily Liters/ha, ETc mm/day, watering interval — 1-tap auto-fill from IoT Monitor).
+- **Planting Spacing & Yield Estimator** (Plant population, +10% seedling buffer, estimated yield).
 
-![Screenshot 1](screenshots/screenshot1.jpg)
-![Screenshot 2](screenshots/screenshot2.jpg)
-![Screenshot 3](screenshots/screenshot3.jpg)
+### 4. IoT Soil Telemetry Monitor (ESP32 DHT11 + FC28)
+- Live HTTP JSON sensor polling compatible with [`SoilIt/IoT-Application`](https://github.com/SoilIt/IoT-Application) + built-in **Field Simulator** (Optimal, Drought, Overwatered, Highland presets + live sliders).
+- Animated dual arc gauges, real-time dual sparkline chart, corrected Good/Average/Bad evaluation, and 1-tap attach to soil scan reports.
 
-## Installation
+### 5. Offline-First Field History & Branded A4 PDF Lab Reports
+- Every scan persists locally in **Room** with field analytics (total scans, average fertility index, dominant soil class) and optional cloud sync to [`SoilIt/Backend-Application`](https://github.com/SoilIt/Backend-Application).
+- Scoped-Storage compliant A4 **PDF Lab Report** generation & share via `FileProvider`.
 
-1. Clone the repository: `git clone https://github.com/SoilIt/Mobile-Application`
-2. Open the project in Android Studio.
-3. Build and run the application on an Android device or emulator.
+---
 
-## Usage
+## OTA Model Manifest Schema
 
-1. Launch the Soilit application on your Android device.
-2. Capture a soil image using the in-app camera feature.
-3. Wait for the machine learning and cloud computing algorithms to process the image.
-4. View the results, including soil composition, fertility, and moisture content.
-5. Explore additional features and recommendations provided by the application.
+Host a `manifest.json` file (e.g., on GitHub Raw, Cloud Storage, or your API) following [`docs/model_manifest.example.json`](docs/model_manifest.example.json):
 
-## Technologies Used
+```json
+{
+  "version": "1.1.0",
+  "versionCode": 110,
+  "modelName": "SoilIt MobileNetV2",
+  "architecture": "MobileNetV2 FP32",
+  "inputSize": 224,
+  "accuracy": "93.2%",
+  "releaseNotes": "Improved outdoor lighting robustness",
+  "modelUrl": "https://example.com/models/soilit_v1_1.tflite",
+  "labelsUrl": "https://example.com/models/labels.txt",
+  "sha256": "<64-char-hex-sha256>",
+  "sizeBytes": 9520312
+}
+```
 
-- Android Studio: The official IDE for Android application development.
-- Kotlin: The programming language used for developing the application.
-- Machine Learning Libraries: TensorFlow, scikit-learn, or any other libraries used for training and deploying the soil analysis models.
-- Cloud Computing: Google Cloud Platform (GCP), or any other cloud services used for data processing and analysis.
+## Cloud Inference API Contract (`POST /predict`)
 
-## Contributing
+Accepts `multipart/form-data` with field `file` (JPEG image) and returns JSON:
 
-We welcome contributions to the Soilit project! If you would like to contribute, please follow these steps:
+```json
+{
+  "model_version": "2.1.0",
+  "predictions": [
+    { "label": "vulkanik", "confidence": 0.92 },
+    { "label": "humus", "confidence": 0.05 }
+  ]
+}
+```
 
-1. Fork the repository.
-2. Create a new branch: `git checkout -b feature/your-feature`.
-3. Make your changes and commit them: `git commit -m 'Add your feature'`.
-4. Push to the branch: `git push origin feature/your-feature`.
-5. Open a pull request with a detailed description of the changes.
+## Build & Run Locally
 
-## License
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
 
-This project is licensed under the [MIT License](LICENSE).
-
+Requires **JDK 17** and **Android SDK 35** (`minSdk 24`, `targetSdk 35`).
