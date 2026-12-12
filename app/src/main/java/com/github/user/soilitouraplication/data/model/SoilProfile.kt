@@ -1,5 +1,7 @@
 package com.github.user.soilitouraplication.data.model
 
+import androidx.compose.runtime.Immutable
+
 enum class FertilityTier {
     HIGH,
     MODERATE,
@@ -21,6 +23,7 @@ enum class CropCategory {
     HERB_ORNAMENTAL
 }
 
+@Immutable
 data class BilingualText(
     val id: String,
     val en: String
@@ -31,6 +34,7 @@ data class BilingualText(
     }
 }
 
+@Immutable
 data class CropRecommendation(
     val nameId: String,
     val nameEn: String,
@@ -45,6 +49,7 @@ data class CropRecommendation(
     }
 }
 
+@Immutable
 data class SoilProfile(
     val key: String, // matches labels.txt lowercase key (e.g., "vulkanik")
     val name: BilingualText,

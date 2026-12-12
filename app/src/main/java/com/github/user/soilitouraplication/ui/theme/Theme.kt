@@ -6,64 +6,121 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.github.user.soilitouraplication.data.model.ThemePreference
 
-private val LightColors = lightColorScheme(
-    primary = ForestPrimary,
-    onPrimary = Color.White,
-    primaryContainer = ForestPrimaryContainer,
-    onPrimaryContainer = ForestOnPrimaryContainer,
-    secondary = EarthSecondary,
-    onSecondary = Color.White,
-    secondaryContainer = EarthSecondaryContainer,
-    onSecondaryContainer = EarthOnSecondaryContainer,
-    tertiary = MoistureTertiary,
-    onTertiary = Color.White,
-    tertiaryContainer = MoistureTertiaryContainer,
-    onTertiaryContainer = MoistureOnTertiaryContainer,
-    background = MineralCreamBg,
-    onBackground = MineralOnSurface,
-    surface = MineralSurface,
-    onSurface = MineralOnSurface,
-    surfaceVariant = MineralSurfaceVariant,
-    onSurfaceVariant = MineralOnSurfaceVariant,
-    outline = MineralOutline,
-    outlineVariant = Color(0xFFE3E9DA),
-    error = StatusBad,
-    onError = Color.White,
-    errorContainer = StatusBadBg,
-    onErrorContainer = Color(0xFF4A0F0A)
+@Immutable
+data class IosColors(
+    val isDark: Boolean,
+    val groupedBackground: Color,
+    val card: Color,
+    val fill: Color,
+    val secondaryFill: Color,
+    val hairline: Color,
+    val label: Color,
+    val secondaryLabel: Color,
+    val tertiaryLabel: Color,
+    val accent: Color,
+    val accentSoft: Color,
+    val earth: Color,
+    val earthSoft: Color,
+    val tabBarBackground: Color
 )
 
-private val DarkColors = darkColorScheme(
-    primary = DarkPrimary,
-    onPrimary = DarkOnPrimary,
-    primaryContainer = DarkPrimaryContainer,
-    onPrimaryContainer = DarkOnPrimaryContainer,
-    secondary = DarkSecondary,
-    onSecondary = Color(0xFF2D1605),
-    secondaryContainer = DarkSecondaryContainer,
-    onSecondaryContainer = Color(0xFFFFDCC2),
-    tertiary = DarkTertiary,
-    onTertiary = Color(0xFF05242E),
-    tertiaryContainer = DarkTertiaryContainer,
-    onTertiaryContainer = Color(0xFFC5EBF7),
-    background = DarkBg,
-    onBackground = DarkOnSurface,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceElevated,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    outline = DarkOutline,
-    outlineVariant = Color(0xFF243029),
-    error = Color(0xFFFF897D),
-    onError = Color(0xFF56120B),
-    errorContainer = Color(0xFF4A1814),
-    onErrorContainer = Color(0xFFFFDAD6)
+private val LightIosPalette = IosColors(
+    isDark = false,
+    groupedBackground = IosLightGroupedBg,
+    card = IosLightCard,
+    fill = IosLightFill,
+    secondaryFill = IosLightSecondaryFill,
+    hairline = IosLightHairline,
+    label = IosLightLabel,
+    secondaryLabel = IosLightSecondaryLabel,
+    tertiaryLabel = IosLightTertiaryLabel,
+    accent = IosEmeraldLight,
+    accentSoft = IosEmeraldSoftLight,
+    earth = IosEarthLight,
+    earthSoft = IosEarthSoftLight,
+    tabBarBackground = Color(0xFFFBFBFD)
+)
+
+private val DarkIosPalette = IosColors(
+    isDark = true,
+    groupedBackground = IosDarkGroupedBg,
+    card = IosDarkCard,
+    fill = IosDarkElevated,
+    secondaryFill = Color(0xFF242426),
+    hairline = IosDarkHairline,
+    label = IosDarkLabel,
+    secondaryLabel = IosDarkSecondaryLabel,
+    tertiaryLabel = IosDarkTertiaryLabel,
+    accent = IosEmeraldDark,
+    accentSoft = IosEmeraldSoftDark,
+    earth = IosEarthDark,
+    earthSoft = IosEarthSoftDark,
+    tabBarBackground = Color(0xFF121214)
+)
+
+val LocalIosColors = staticCompositionLocalOf { LightIosPalette }
+
+private val LightMaterialColors = lightColorScheme(
+    primary = IosEmeraldLight,
+    onPrimary = Color.White,
+    primaryContainer = IosEmeraldSoftLight,
+    onPrimaryContainer = Color(0xFF0A3621),
+    secondary = IosEarthLight,
+    onSecondary = Color.White,
+    secondaryContainer = IosEarthSoftLight,
+    onSecondaryContainer = Color(0xFF3A1E08),
+    tertiary = IosSystemBlue,
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFE5F1FF),
+    onTertiaryContainer = Color(0xFF002B5C),
+    background = IosLightGroupedBg,
+    onBackground = IosLightLabel,
+    surface = IosLightCard,
+    onSurface = IosLightLabel,
+    surfaceVariant = IosLightFill,
+    onSurfaceVariant = IosLightSecondaryLabel,
+    outline = IosLightHairline,
+    outlineVariant = IosLightHairline,
+    error = IosSystemRed,
+    onError = Color.White,
+    errorContainer = StatusBadBg,
+    onErrorContainer = StatusBad
+)
+
+private val DarkMaterialColors = darkColorScheme(
+    primary = IosEmeraldDark,
+    onPrimary = Color(0xFF042613),
+    primaryContainer = IosEmeraldSoftDark,
+    onPrimaryContainer = Color(0xFFA7F3C5),
+    secondary = IosEarthDark,
+    onSecondary = Color(0xFF2A1606),
+    secondaryContainer = IosEarthSoftDark,
+    onSecondaryContainer = Color(0xFFF5CFA9),
+    tertiary = Color(0xFF0A84FF),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFF0A2442),
+    onTertiaryContainer = Color(0xFFB3D7FF),
+    background = IosDarkGroupedBg,
+    onBackground = IosDarkLabel,
+    surface = IosDarkCard,
+    onSurface = IosDarkLabel,
+    surfaceVariant = IosDarkElevated,
+    onSurfaceVariant = IosDarkSecondaryLabel,
+    outline = IosDarkHairline,
+    outlineVariant = IosDarkHairline,
+    error = Color(0xFFFF453A),
+    onError = Color.White,
+    errorContainer = Color(0xFF3A1214),
+    onErrorContainer = Color(0xFFFFB3B8)
 )
 
 @Composable
@@ -76,8 +133,9 @@ fun SoilItTheme(
         ThemePreference.DARK -> true
         ThemePreference.SYSTEM -> isSystemInDarkTheme()
     }
+    val iosColors = if (useDark) DarkIosPalette else LightIosPalette
+    val colorScheme = if (useDark) DarkMaterialColors else LightMaterialColors
 
-    val colorScheme = if (useDark) DarkColors else LightColors
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -91,9 +149,11 @@ fun SoilItTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = SoilItTypography,
-        content = content
-    )
+    CompositionLocalProvider(LocalIosColors provides iosColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = SoilItTypography,
+            content = content
+        )
+    }
 }

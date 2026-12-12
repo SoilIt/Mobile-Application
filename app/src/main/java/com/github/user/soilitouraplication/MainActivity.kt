@@ -46,9 +46,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Preview(showBackground = true, name = "SoilIt Home Light (ID)")
+@Preview(showBackground = true, name = "SoilIt iOS Light")
 @Composable
-fun SoilItHomePreviewLight() {
+fun SoilItIosHomePreview() {
     CompositionLocalProvider(
         LocalLanguage provides AppLanguage.INDONESIAN,
         LocalStrings provides stringsFor(AppLanguage.INDONESIAN)

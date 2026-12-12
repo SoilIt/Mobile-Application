@@ -2,10 +2,7 @@ package com.github.user.soilitouraplication.ui.viewmodel
 
 import android.app.Application
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import android.net.Uri
-import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.user.soilitouraplication.SoilItApp
@@ -21,9 +18,11 @@ import com.github.user.soilitouraplication.data.model.IotSourceMode
 import com.github.user.soilitouraplication.data.model.ModelManifest
 import com.github.user.soilitouraplication.data.model.ModelUpdateStatus
 import com.github.user.soilitouraplication.data.model.ScanRecord
+import com.github.user.soilitouraplication.data.model.SoilPrediction
 import com.github.user.soilitouraplication.data.model.ThemePreference
 import com.github.user.soilitouraplication.data.model.UpdateFrequency
 import com.github.user.soilitouraplication.domain.AgronomicCalculator
+import com.github.user.soilitouraplication.util.BitmapDecoder
 import com.github.user.soilitouraplication.util.PdfReportGenerator
 import com.github.user.soilitouraplication.util.SampleSoilGenerator
 import com.github.user.soilitouraplication.util.SoilDemoSample
@@ -40,10 +39,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
+/**
+ * High-performance ViewModel engineered for smooth 60fps UX even on 2 GB RAM devices:
+ * - Zero eager TFLite model loading at startup (loads lazily on first scan)
+ * - Auto-releases native XNNPACK memory on low-RAM devices when leaving Scanner
+ * - IoT simulator runs ONLY while telemetry UI is actively visible (0% idle CPU)
+ * - Bounded 640px Bitmap decoding prevents OOM spikes on high-MP phone cameras
+ */
 class SoilItViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val container = (application as SoilItApp).container
-    private val repo = container.repository
+    private val app = application as SoilItApp
+    private val container = app.container
+    private val repo by lazy(LazyThreadSafetyMode.NONE) { container.repository }
+
+    val isLowRamDevice: Boolean get() = container.isLowRamDevice
 
     val settings: StateFlow<AppSettings> = repo.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -63,7 +72,8 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = null
     )
 
-    val modelUpdateStatus: StateFlow<ModelUpdateStatus> = repo.modelUpdateManager.status
+    val modelUpdateStatus: StateFlow<ModelUpdateStatus>
+        get() = repo.modelUpdateManager.status
 
     private val _campaigns = MutableStateFlow(AgronomyContent.campaigns)
     val campaigns: StateFlow<List<CampaignArticle>> = _campaigns.asStateFlow()
@@ -77,11 +87,9 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
-    // Calculator pre-fill soil key
     private val _calculatorSoilKey = MutableStateFlow("vulkanik")
     val calculatorSoilKey: StateFlow<String> = _calculatorSoilKey.asStateFlow()
 
-    // IoT Telemetry State
     private val _iotMode = MutableStateFlow(IotSourceMode.SIMULATOR)
     val iotMode: StateFlow<IotSourceMode> = _iotMode.asStateFlow()
 
@@ -104,16 +112,17 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
     private var simJob: Job? = null
     private var simTargetTemp = 25.4f
     private var simTargetMoisture = 48.0f
+    private var iotScreenActive = false
 
     init {
+        // Defer optional remote campaign fetch until well after first frame settles
         viewModelScope.launch {
-            runCatching { repo.inferenceEngine.reloadModel() }
-        }
-        viewModelScope.launch {
+            delay(1_500L)
             runCatching { _campaigns.value = repo.loadCampaigns() }
         }
-        startSimulatorStream()
     }
+
+    fun parsePredictions(json: String): List<SoilPrediction> = repo.parsePredictions(json)
 
     fun consumeToast() {
         _toastMessage.value = null
@@ -125,6 +134,29 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectSoilForCalculator(soilKey: String) {
         _calculatorSoilKey.value = soilKey
+    }
+
+    /**
+     * Activates/pauses the IoT simulation stream strictly when the IoT Monitor screen
+     * is visible, preventing idle recompositions and battery drain on other tabs.
+     */
+    fun setIotStreamActive(active: Boolean) {
+        iotScreenActive = active
+        if (active && _iotMode.value == IotSourceMode.SIMULATOR) {
+            startSimulatorStream()
+        } else {
+            simJob?.cancel()
+            simJob = null
+        }
+    }
+
+    fun onScannerClosed() {
+        _livePrediction.value = null
+        if (isLowRamDevice && container.engineAccessed) {
+            viewModelScope.launch {
+                runCatching { container.inferenceEngine.releaseMemory() }
+            }
+        }
     }
 
     // --- Language, Theme & Profile ---
@@ -150,7 +182,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             repo.settingsStore.setUserProfile(name, email)
             showToast(
-                if (settings.value.language == AppLanguage.INDONESIAN) "Profil disimpan" else "Profile saved"
+                if (settings.value.language == AppLanguage.INDONESIAN) "Profil diperbarui" else "Profile updated"
             )
         }
     }
@@ -159,9 +191,13 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
 
     fun analyzeBitmap(
         bitmap: Bitmap,
+        recycleAfter: Boolean = true,
         onCompleted: (ScanRecord) -> Unit
     ) {
-        if (_isAnalyzing.value) return
+        if (_isAnalyzing.value) {
+            if (recycleAfter) bitmap.recycle()
+            return
+        }
         viewModelScope.launch {
             _isAnalyzing.value = true
             try {
@@ -174,6 +210,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 showToast("Analysis error: ${e.message ?: "Unknown error"}")
             } finally {
+                if (recycleAfter && !bitmap.isRecycled) bitmap.recycle()
                 _isAnalyzing.value = false
             }
         }
@@ -186,11 +223,13 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         if (_isAnalyzing.value) return
         viewModelScope.launch {
             _isAnalyzing.value = true
+            var decoded: Bitmap? = null
             try {
-                val bitmap = withContext(Dispatchers.IO) { decodeOrientedBitmap(uri) }
-                    ?: error("Unable to open image")
+                decoded = withContext(Dispatchers.IO) {
+                    BitmapDecoder.decodeBoundedFromUri(app.contentResolver, uri)
+                } ?: error("Unable to open selected image")
                 val record = repo.analyzeAndSaveScan(
-                    bitmap = bitmap,
+                    bitmap = decoded,
                     attachedIot = _iotReading.value
                 )
                 _calculatorSoilKey.value = record.soilKey
@@ -198,6 +237,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 showToast("Gallery scan error: ${e.message ?: "Unknown error"}")
             } finally {
+                if (decoded != null && !decoded.isRecycled) decoded.recycle()
                 _isAnalyzing.value = false
             }
         }
@@ -210,9 +250,10 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         if (_isAnalyzing.value) return
         viewModelScope.launch {
             _isAnalyzing.value = true
+            var bmp: Bitmap? = null
             try {
-                val bmp = withContext(Dispatchers.Default) {
-                    SampleSoilGenerator.generateBitmap(sample)
+                bmp = withContext(Dispatchers.Default) {
+                    SampleSoilGenerator.generateBitmap(sample, size = 320)
                 }
                 val record = repo.analyzeAndSaveScan(
                     bitmap = bmp,
@@ -221,8 +262,9 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
                 _calculatorSoilKey.value = record.soilKey
                 onCompleted(record)
             } catch (e: Exception) {
-                showToast("Sample analysis error: ${e.message ?: "Unknown"}")
+                showToast("Sample error: ${e.message ?: "Unknown error"}")
             } finally {
+                if (bmp != null && !bmp.isRecycled) bmp.recycle()
                 _isAnalyzing.value = false
             }
         }
@@ -230,8 +272,12 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
 
     fun runLivePreviewFrame(bitmap: Bitmap) {
         viewModelScope.launch {
-            runCatching {
+            try {
                 _livePrediction.value = repo.inferenceEngine.classifyLiveFrame(bitmap)
+            } catch (_: Exception) {
+                // Ignore transient live frame failure
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
     }
@@ -240,7 +286,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         _livePrediction.value = null
     }
 
-    // --- Scan Actions (IoT Attach, PDF, Cloud Sync, Delete) ---
+    // --- Scan Actions ---
 
     fun attachCurrentIotToScan(scanId: String) {
         viewModelScope.launch {
@@ -248,9 +294,9 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
             if (updated != null) {
                 showToast(
                     if (settings.value.language == AppLanguage.INDONESIAN)
-                        "Data sensor IoT dilampirkan ke laporan"
+                        "Data IoT dilampirkan"
                     else
-                        "IoT telemetry attached to report"
+                        "IoT telemetry attached"
                 )
             }
         }
@@ -263,17 +309,17 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
                 onSuccess = {
                     showToast(
                         if (settings.value.language == AppLanguage.INDONESIAN)
-                            "Berhasil disinkronkan ke Cloud SoilIt"
+                            "Tersinkron ke Cloud SoilIt"
                         else
-                            "Synced to SoilIt Cloud successfully"
+                            "Synced to SoilIt Cloud"
                     )
                 },
                 onFailure = { err ->
                     showToast(
                         if (settings.value.language == AppLanguage.INDONESIAN)
-                            "Sinkronisasi cloud gagal (data tetap aman lokal): ${err.message?.take(48)}"
+                            "Cloud tidak terjangkau (tersimpan lokal): ${err.message?.take(42)}"
                         else
-                            "Cloud sync unavailable (saved offline): ${err.message?.take(48)}"
+                            "Cloud unavailable (saved offline): ${err.message?.take(42)}"
                     )
                 }
             )
@@ -284,7 +330,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 PdfReportGenerator.generateAndShare(
-                    context = getApplication(),
+                    context = app,
                     record = record,
                     language = settings.value.language
                 )
@@ -304,7 +350,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- AI Model Hub, Hybrid Engine & OTA Updates ---
+    // --- AI Model Hub & OTA ---
 
     fun setInferenceMode(mode: InferenceMode) {
         viewModelScope.launch { repo.settingsStore.setInferenceMode(mode) }
@@ -321,18 +367,14 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
     fun installModelUpdate(manifest: ModelManifest) {
         viewModelScope.launch {
             val result = repo.modelUpdateManager.downloadAndActivate(manifest)
-            result.onSuccess {
-                showToast("Activated ${it.modelName} v${it.version}!")
-            }
+            result.onSuccess { showToast("Activated ${it.modelName} v${it.version}") }
         }
     }
 
     fun importLocalModel(uri: Uri, displayName: String) {
         viewModelScope.launch {
             val res = repo.modelUpdateManager.importLocalTflite(uri, displayName)
-            res.onSuccess {
-                showToast("Loaded local TFLite model: ${it.modelName}")
-            }
+            res.onSuccess { showToast("Loaded local model: ${it.modelName}") }
         }
     }
 
@@ -341,9 +383,9 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
             repo.modelUpdateManager.rollbackToBundled()
             showToast(
                 if (settings.value.language == AppLanguage.INDONESIAN)
-                    "Kembali ke model MobileNetV2 bawaan"
+                    "Model bawaan dipulihkan"
                 else
-                    "Restored bundled MobileNetV2 model"
+                    "Bundled model restored"
             )
         }
     }
@@ -353,9 +395,9 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
             repo.modelUpdateManager.configurePeriodicSync(frequency, wifiOnly)
             showToast(
                 if (settings.value.language == AppLanguage.INDONESIAN)
-                    "Jadwal update OTA diperbarui"
+                    "Jadwal update OTA disimpan"
                 else
-                    "OTA sync schedule updated"
+                    "OTA sync schedule saved"
             )
         }
     }
@@ -377,20 +419,20 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
                 if (settings.value.language == AppLanguage.INDONESIAN)
                     "Konfigurasi endpoint disimpan"
                 else
-                    "Endpoint configuration saved"
+                    "Endpoints saved"
             )
         }
     }
 
-    // --- IoT Soil Telemetry ---
+    // --- IoT Telemetry ---
 
     fun setIotMode(mode: IotSourceMode) {
         _iotMode.value = mode
-        if (mode == IotSourceMode.SIMULATOR) {
+        if (mode == IotSourceMode.SIMULATOR && iotScreenActive) {
             startSimulatorStream()
         } else {
             simJob?.cancel()
-            pollLiveIotNow()
+            if (mode == IotSourceMode.LIVE_HTTP) pollLiveIotNow()
         }
     }
 
@@ -407,7 +449,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
                 sensorLabel = "Sim • ${preset.labelEn}"
             )
         )
-        startSimulatorStream()
+        if (iotScreenActive) startSimulatorStream()
     }
 
     fun updateSimulatorValues(tempC: Float, moisturePct: Float) {
@@ -419,7 +461,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
                 moisturePercent = moisturePct,
                 condition = AgronomicCalculator.evaluateIotCondition(tempC, moisturePct),
                 source = IotSourceMode.SIMULATOR,
-                sensorLabel = "Sim • Custom Field Probe"
+                sensorLabel = "Sim • Field Probe"
             )
         )
     }
@@ -436,19 +478,14 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
             res.fold(
                 onSuccess = { reading ->
                     pushIotReading(reading)
-                    showToast(
-                        if (settings.value.language == AppLanguage.INDONESIAN)
-                            "Data ESP32 diterima: ${"%.1f".format(reading.temperatureCelsius)}°C / ${reading.moisturePercent.toInt()}%"
-                        else
-                            "Sensor reading updated: ${"%.1f".format(reading.temperatureCelsius)}°C / ${reading.moisturePercent.toInt()}%"
-                    )
+                    showToast("${"%.1f".format(reading.temperatureCelsius)}°C • ${reading.moisturePercent.toInt()}%")
                 },
                 onFailure = { err ->
                     showToast(
                         if (settings.value.language == AppLanguage.INDONESIAN)
-                            "Sensor tidak terjangkau (${err.message?.take(40)}). Gunakan mode Simulator."
+                            "Sensor tidak terjangkau (${err.message?.take(36)})"
                         else
-                            "Sensor unreachable (${err.message?.take(40)}). Try Field Simulator."
+                            "Sensor unreachable (${err.message?.take(36)})"
                     )
                 }
             )
@@ -457,12 +494,12 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun startSimulatorStream() {
-        simJob?.cancel()
+        if (simJob?.isActive == true) return
         simJob = viewModelScope.launch {
-            while (isActive && _iotMode.value == IotSourceMode.SIMULATOR) {
-                delay(4_500L)
-                val jitterTemp = (simTargetTemp + (Random.nextFloat() - 0.5f) * 0.6f).coerceIn(5f, 45f)
-                val jitterMoist = (simTargetMoisture + (Random.nextFloat() - 0.5f) * 2.4f).coerceIn(2f, 98f)
+            while (isActive && iotScreenActive && _iotMode.value == IotSourceMode.SIMULATOR) {
+                delay(3_500L)
+                val jitterTemp = (simTargetTemp + (Random.nextFloat() - 0.5f) * 0.5f).coerceIn(5f, 45f)
+                val jitterMoist = (simTargetMoisture + (Random.nextFloat() - 0.5f) * 2.0f).coerceIn(2f, 98f)
                 pushIotReading(
                     IotReading(
                         temperatureCelsius = jitterTemp,
@@ -491,30 +528,8 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
                 moisturePercent = moists[i],
                 condition = AgronomicCalculator.evaluateIotCondition(temps[i], moists[i]),
                 source = IotSourceMode.SIMULATOR,
-                timestampMillis = now - (temps.size - i) * 5_000L
+                timestampMillis = now - (temps.size - i) * 4_000L
             )
         }
-    }
-
-    private fun decodeOrientedBitmap(uri: Uri): Bitmap? {
-        val resolver = getApplication<Application>().contentResolver
-        val rawBitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: return null
-        val orientation = resolver.openInputStream(uri)?.use {
-            ExifInterface(it).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
-            )
-        } ?: ExifInterface.ORIENTATION_NORMAL
-
-        val degrees = when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
-        }
-        if (degrees == 0f) return rawBitmap
-        val matrix = Matrix().apply { postRotate(degrees) }
-        return Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
     }
 }

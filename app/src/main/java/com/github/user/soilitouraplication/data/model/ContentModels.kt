@@ -1,5 +1,7 @@
 package com.github.user.soilitouraplication.data.model
 
+import androidx.compose.runtime.Immutable
+
 enum class AppLanguage(val code: String, val label: String) {
     INDONESIAN("id", "Indonesia"),
     ENGLISH("en", "English");
@@ -21,6 +23,7 @@ enum class ThemePreference(val storageKey: String) {
     }
 }
 
+@Immutable
 data class AppSettings(
     val language: AppLanguage = AppLanguage.INDONESIAN,
     val theme: ThemePreference = ThemePreference.SYSTEM,
@@ -37,6 +40,7 @@ data class AppSettings(
     val activeModel: ActiveModelInfo = ActiveModelInfo()
 )
 
+@Immutable
 data class CampaignArticle(
     val id: String,
     val title: BilingualText,
@@ -49,6 +53,7 @@ data class CampaignArticle(
     val imageUrl: String? = null
 )
 
+@Immutable
 data class FaqEntry(
     val id: String,
     val category: BilingualText,

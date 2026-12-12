@@ -1,5 +1,7 @@
 package com.github.user.soilitouraplication.data.model
 
+import androidx.compose.runtime.Immutable
+
 enum class SoilConditionStatus(val apiLabel: String) {
     GOOD("Good"),
     AVERAGE("Average"),
@@ -21,6 +23,7 @@ enum class IotSourceMode {
     LIVE_HTTP
 }
 
+@Immutable
 data class IotReading(
     val temperatureCelsius: Float,
     val moisturePercent: Float,

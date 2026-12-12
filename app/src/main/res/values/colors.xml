@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="soilit_forest">#FF244F36</color>
-    <color name="soilit_cream">#FFF6F7F2</color>
-    <color name="soilit_earth">#FF8C5327</color>
+    <color name="soilit_forest">#FF1A7A4C</color>
+    <color name="soilit_cream">#FFF2F2F7</color>
+    <color name="soilit_earth">#FF8E5528</color>
 </resources>

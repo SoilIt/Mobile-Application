@@ -1,8 +1,10 @@
 package com.github.user.soilitouraplication.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Immutable
 @Entity(tableName = "scan_records")
 data class ScanRecord(
     @PrimaryKey val id: String,

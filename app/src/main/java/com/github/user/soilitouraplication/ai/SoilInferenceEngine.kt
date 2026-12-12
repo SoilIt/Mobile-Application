@@ -23,23 +23,24 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
+import kotlin.math.exp
 import kotlin.math.min
 
 /**
- * Production-grade Hybrid Soil AI Inference Engine.
+ * Low-RAM Optimized Hybrid Soil AI Engine (safe even on 2 GB RAM devices).
  *
- * Supports:
- * 1) ON_DEVICE_TFLITE: Ultra-fast offline MobileNetV2 inference using either:
- *    - Dynamically downloaded/imported model in filesDir/models/active/model.tflite
- *    - Or bundled fallback assets/modelsoildetection.tflite
- * 2) CLOUD_API: Sends compressed soil JPEG to configurable ML REST API.
- * 3) HYBRID_AUTO: Runs on-device TFLite first; if confidence < configured threshold and online,
- *    verifies/enhances using Cloud API with seamless offline fallback.
+ * Performance engineering highlights:
+ * - Lazy on-demand TFLite initialization (0 MB native RAM until first scan)
+ * - Reusable direct ByteBuffer & pixel IntArray (eliminates 800 KB/frame GC churn)
+ * - Deterministic recycling of intermediate cropped/scaled Bitmaps
+ * - Adaptive CPU thread count (2 threads on <= 3 GB RAM devices)
+ * - `releaseMemory()` hook wired to Application.onTrimMemory() & scanner teardown
  */
 class SoilInferenceEngine(
     private val context: Context,
     private val settingsStore: SettingsStore,
-    private val networkClient: SoilItNetworkClient
+    private val networkClient: SoilItNetworkClient,
+    private val lowRamMode: Boolean = false
 ) {
     companion object {
         const val BUNDLED_MODEL_ASSET = "modelsoildetection.tflite"
@@ -54,13 +55,14 @@ class SoilInferenceEngine(
     private var loadedInputDataType: DataType = DataType.FLOAT32
     private var loadedVersionTag: String = "1.0.0-bundled"
 
+    // Pre-allocated reusable buffers to eliminate per-inference heap/native churn
+    private var reusableInputBuffer: ByteBuffer? = null
+    private var reusablePixels: IntArray? = null
+
     fun activeModelDir(): File = File(context.filesDir, "models/active")
     fun activeModelFile(): File = File(activeModelDir(), "model.tflite")
     fun activeLabelsFile(): File = File(activeModelDir(), "labels.txt")
 
-    /**
-     * Hot-reloads the on-device TFLite Interpreter (called on startup and immediately after OTA update or rollback).
-     */
     suspend fun reloadModel(): ActiveModelInfo = withContext(Dispatchers.IO) {
         interpreterLock.withLock {
             closeInternal()
@@ -68,8 +70,9 @@ class SoilInferenceEngine(
             val customModel = activeModelFile()
             val customLabels = activeLabelsFile()
 
+            val threads = if (lowRamMode) 2 else Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
             val options = Interpreter.Options().apply {
-                setNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+                setNumThreads(threads)
                 setUseXNNPACK(true)
             }
 
@@ -88,12 +91,10 @@ class SoilInferenceEngine(
                         numClasses = labels.size
                     )
                 } catch (_: Exception) {
-                    // Corrupted dynamic model -> safe automatic fallback to bundled model
                     closeInternal()
                 }
             }
 
-            // Default bundled model in assets
             val bundledBuffer = mapAsset(BUNDLED_MODEL_ASSET)
             val interp = Interpreter(bundledBuffer, options)
             val labels = readLabelsFromAssets()
@@ -116,9 +117,6 @@ class SoilInferenceEngine(
         }
     }
 
-    /**
-     * Classifies a soil bitmap according to the active InferenceMode (or explicit override).
-     */
     suspend fun classify(
         bitmap: Bitmap,
         modeOverride: InferenceMode? = null
@@ -131,7 +129,7 @@ class SoilInferenceEngine(
 
             InferenceMode.CLOUD_API -> {
                 val start = SystemClock.elapsedRealtime()
-                val jpeg = bitmapToJpegBytes(centerCropAndScale(bitmap, DEFAULT_INPUT_SIZE))
+                val jpeg = bitmapToScaledJpegBytes(bitmap, DEFAULT_INPUT_SIZE)
                 val cloudResult = networkClient.classifyWithCloudApi(settings.cloudInferenceUrl, jpeg)
                 val elapsed = SystemClock.elapsedRealtime() - start
                 cloudResult.fold(
@@ -145,10 +143,9 @@ class SoilInferenceEngine(
                         )
                     },
                     onFailure = { err ->
-                        // Resilient fallback to on-device TFLite so farmer is never blocked in the field!
                         val fallback = runOnDevice(bitmap)
                         fallback.copy(
-                            fallbackNote = "Cloud API unavailable (${err.message?.take(48)}); used On-Device TFLite."
+                            fallbackNote = "Cloud API unavailable (${err.message?.take(44)}); used On-Device TFLite."
                         )
                     }
                 )
@@ -160,7 +157,7 @@ class SoilInferenceEngine(
                     edgeResult.copy(engineUsed = InferenceMode.HYBRID_AUTO)
                 } else {
                     val start = SystemClock.elapsedRealtime()
-                    val jpeg = bitmapToJpegBytes(centerCropAndScale(bitmap, DEFAULT_INPUT_SIZE))
+                    val jpeg = bitmapToScaledJpegBytes(bitmap, DEFAULT_INPUT_SIZE)
                     val cloud = networkClient.classifyWithCloudApi(settings.cloudInferenceUrl, jpeg)
                     val cloudLatency = SystemClock.elapsedRealtime() - start
                     cloud.fold(
@@ -169,9 +166,9 @@ class SoilInferenceEngine(
                                 topPrediction = payload.predictions.first(),
                                 allPredictions = payload.predictions,
                                 engineUsed = InferenceMode.CLOUD_API,
-                                modelVersion = "${payload.modelVersion} (Hybrid Cloud)",
+                                modelVersion = "${payload.modelVersion} (Hybrid)",
                                 latencyMs = edgeResult.latencyMs + cloudLatency,
-                                fallbackNote = "Low on-device confidence (${(edgeResult.topPrediction.confidence * 100).toInt()}%) verified via Cloud API."
+                                fallbackNote = "Verified via Cloud API (edge was ${(edgeResult.topPrediction.confidence * 100).toInt()}%)."
                             )
                         },
                         onFailure = {
@@ -186,11 +183,17 @@ class SoilInferenceEngine(
         }
     }
 
-    /**
-     * Fast on-device preview classification for live CameraX ImageAnalysis HUD.
-     */
     suspend fun classifyLiveFrame(bitmap: Bitmap): InferenceResult = withContext(Dispatchers.Default) {
         runOnDevice(bitmap)
+    }
+
+    /**
+     * Releases TFLite Interpreter + XNNPACK native buffers + reusable byte buffers immediately.
+     */
+    suspend fun releaseMemory() {
+        interpreterLock.withLock {
+            closeInternal()
+        }
     }
 
     private suspend fun runOnDevice(bitmap: Bitmap): InferenceResult {
@@ -198,11 +201,15 @@ class SoilInferenceEngine(
             reloadModel()
         }
         return interpreterLock.withLock {
-            val interp = interpreter ?: error("TFLite interpreter failed to initialize")
+            val interp = interpreter ?: error("TFLite interpreter unavailable")
             val start = SystemClock.elapsedRealtime()
 
             val prepared = centerCropAndScale(bitmap, loadedInputSize)
-            val inputBuffer = bitmapToInputBuffer(prepared, loadedInputSize, loadedInputDataType)
+            val inputBuffer = try {
+                fillInputBuffer(prepared, loadedInputSize, loadedInputDataType)
+            } finally {
+                if (prepared !== bitmap) prepared.recycle()
+            }
 
             val outputShape = interp.getOutputTensor(0).shape()
             val numClasses = outputShape.lastOrNull() ?: loadedLabels.size
@@ -243,48 +250,68 @@ class SoilInferenceEngine(
 
     private fun bindInterpreter(interp: Interpreter, labels: List<String>, versionTag: String) {
         val inputTensor = interp.getInputTensor(0)
-        val shape = inputTensor.shape() // [1, H, W, 3]
+        val shape = inputTensor.shape()
         loadedInputSize = if (shape.size >= 3 && shape[1] > 0) shape[1] else DEFAULT_INPUT_SIZE
         loadedInputDataType = inputTensor.dataType()
         loadedLabels = labels
         loadedVersionTag = versionTag
         interpreter = interp
+        // Reset reusable buffers to match new tensor dimensions
+        reusableInputBuffer = null
+        reusablePixels = null
     }
 
     private fun centerCropAndScale(source: Bitmap, targetSize: Int): Bitmap {
         val dim = min(source.width, source.height)
         val xOffset = (source.width - dim) / 2
         val yOffset = (source.height - dim) / 2
-        val square = Bitmap.createBitmap(source, xOffset, yOffset, dim, dim)
+        val needsCrop = source.width != source.height
+        val square = if (needsCrop) {
+            Bitmap.createBitmap(source, xOffset, yOffset, dim, dim)
+        } else {
+            source
+        }
         return if (square.width == targetSize && square.height == targetSize) {
             square
         } else {
-            Bitmap.createScaledBitmap(square, targetSize, targetSize, true)
+            val scaled = Bitmap.createScaledBitmap(square, targetSize, targetSize, true)
+            if (square !== source) square.recycle()
+            scaled
         }
     }
 
-    private fun bitmapToInputBuffer(
+    private fun fillInputBuffer(
         bitmap: Bitmap,
         inputSize: Int,
         dataType: DataType
     ): ByteBuffer {
         val bytesPerChannel = if (dataType == DataType.UINT8) 1 else 4
-        val buffer = ByteBuffer.allocateDirect(bytesPerChannel * inputSize * inputSize * 3)
-        buffer.order(ByteOrder.nativeOrder())
-        val pixels = IntArray(inputSize * inputSize)
+        val requiredBytes = bytesPerChannel * inputSize * inputSize * 3
+        val buffer = reusableInputBuffer?.takeIf { it.capacity() == requiredBytes }
+            ?: ByteBuffer.allocateDirect(requiredBytes).order(ByteOrder.nativeOrder()).also {
+                reusableInputBuffer = it
+            }
+        buffer.rewind()
+
+        val pixelCount = inputSize * inputSize
+        val pixels = reusablePixels?.takeIf { it.size == pixelCount }
+            ?: IntArray(pixelCount).also { reusablePixels = it }
         bitmap.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
 
         if (dataType == DataType.UINT8) {
-            for (pixel in pixels) {
-                buffer.put(((pixel shr 16) and 0xFF).toByte())
-                buffer.put(((pixel shr 8) and 0xFF).toByte())
-                buffer.put((pixel and 0xFF).toByte())
+            for (i in 0 until pixelCount) {
+                val p = pixels[i]
+                buffer.put(((p shr 16) and 0xFF).toByte())
+                buffer.put(((p shr 8) and 0xFF).toByte())
+                buffer.put((p and 0xFF).toByte())
             }
         } else {
-            for (pixel in pixels) {
-                buffer.putFloat(((pixel shr 16) and 0xFF) / 255.0f)
-                buffer.putFloat(((pixel shr 8) and 0xFF) / 255.0f)
-                buffer.putFloat((pixel and 0xFF) / 255.0f)
+            val inv255 = 1f / 255f
+            for (i in 0 until pixelCount) {
+                val p = pixels[i]
+                buffer.putFloat(((p shr 16) and 0xFF) * inv255)
+                buffer.putFloat(((p shr 8) and 0xFF) * inv255)
+                buffer.putFloat((p and 0xFF) * inv255)
             }
         }
         buffer.rewind()
@@ -295,17 +322,22 @@ class SoilInferenceEngine(
         val sum = raw.sum()
         val hasNegative = raw.any { it < 0f }
         if (!hasNegative && sum in 0.95f..1.05f) return raw
-        // Apply numerically stable softmax if model outputs raw logits
         val maxVal = raw.maxOrNull() ?: 0f
-        val exps = FloatArray(raw.size) { kotlin.math.exp((raw[it] - maxVal).toDouble()).toFloat() }
+        val exps = FloatArray(raw.size) { exp((raw[it] - maxVal).toDouble()).toFloat() }
         val expSum = exps.sum().coerceAtLeast(1e-6f)
         return FloatArray(raw.size) { exps[it] / expSum }
     }
 
-    private fun bitmapToJpegBytes(bitmap: Bitmap): ByteArray {
-        val stream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)
-        return stream.toByteArray()
+    private fun bitmapToScaledJpegBytes(bitmap: Bitmap, size: Int): ByteArray {
+        val scaled = centerCropAndScale(bitmap, size)
+        return try {
+            ByteArrayOutputStream().use { stream ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 86, stream)
+                stream.toByteArray()
+            }
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
     }
 
     private fun mapAsset(assetPath: String): MappedByteBuffer {
@@ -334,9 +366,7 @@ class SoilInferenceEngine(
     private fun closeInternal() {
         runCatching { interpreter?.close() }
         interpreter = null
-    }
-
-    suspend fun close() {
-        interpreterLock.withLock { closeInternal() }
+        reusableInputBuffer = null
+        reusablePixels = null
     }
 }

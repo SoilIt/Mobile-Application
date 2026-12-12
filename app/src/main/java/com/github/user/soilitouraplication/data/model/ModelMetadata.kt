@@ -1,5 +1,7 @@
 package com.github.user.soilitouraplication.data.model
 
+import androidx.compose.runtime.Immutable
+
 enum class InferenceMode(val storageKey: String) {
     ON_DEVICE_TFLITE("on_device"),
     HYBRID_AUTO("hybrid"),
@@ -33,6 +35,7 @@ enum class UpdateFrequency(val storageKey: String, val intervalHours: Long) {
     }
 }
 
+@Immutable
 data class ActiveModelInfo(
     val modelName: String = "SoilIt MobileNetV2",
     val version: String = "1.0.0-bundled",
@@ -47,6 +50,7 @@ data class ActiveModelInfo(
     val releaseNotes: String = "Bundled 11-class Indonesian soil model trained on MobileNetV2."
 )
 
+@Immutable
 data class ModelManifest(
     val version: String = "1.0.0",
     val versionCode: Int = 100,
@@ -62,6 +66,7 @@ data class ModelManifest(
     val publishedAt: String = ""
 )
 
+@Immutable
 sealed interface ModelUpdateStatus {
     data object Idle : ModelUpdateStatus
     data object Checking : ModelUpdateStatus
@@ -73,11 +78,13 @@ sealed interface ModelUpdateStatus {
     data class Error(val message: String) : ModelUpdateStatus
 }
 
+@Immutable
 data class SoilPrediction(
     val soilKey: String,
     val confidence: Float
 )
 
+@Immutable
 data class InferenceResult(
     val topPrediction: SoilPrediction,
     val allPredictions: List<SoilPrediction>,

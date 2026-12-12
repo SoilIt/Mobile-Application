@@ -14,14 +14,17 @@ import com.github.user.soilitouraplication.data.model.InferenceMode
 import com.github.user.soilitouraplication.data.model.IotReading
 import com.github.user.soilitouraplication.data.model.ScanRecord
 import com.github.user.soilitouraplication.data.model.SoilConditionStatus
+import com.github.user.soilitouraplication.data.model.SoilPrediction
 import com.github.user.soilitouraplication.data.remote.SoilItNetworkClient
 import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import kotlin.math.min
 
 class SoilItRepository(
     private val context: Context,
@@ -29,13 +32,19 @@ class SoilItRepository(
     val settingsStore: SettingsStore,
     val networkClient: SoilItNetworkClient,
     val inferenceEngine: SoilInferenceEngine,
-    val modelUpdateManager: ModelUpdateManager
+    val modelUpdateManager: ModelUpdateManager,
+    val gson: Gson = Gson()
 ) {
-    private val gson = Gson()
+    private val predictionsListType = object : TypeToken<List<SoilPrediction>>() {}.type
 
     val settingsFlow: Flow<AppSettings> = settingsStore.settingsFlow
     val allScansFlow: Flow<List<ScanRecord>> = scanDao.observeAll()
     val latestScanFlow: Flow<ScanRecord?> = scanDao.observeLatest()
+
+    fun parsePredictions(json: String): List<SoilPrediction> =
+        runCatching { gson.fromJson<List<SoilPrediction>>(json, predictionsListType) }
+            .getOrNull()
+            .orEmpty()
 
     suspend fun getScanById(id: String): ScanRecord? = scanDao.getById(id)
 
@@ -47,10 +56,6 @@ class SoilItRepository(
         scanDao.deleteById(id)
     }
 
-    /**
-     * Classifies a soil bitmap, persists the thumbnail + full Top-K analysis locally in Room,
-     * and returns the saved ScanRecord immediately (100% offline-resilient!).
-     */
     suspend fun analyzeAndSaveScan(
         bitmap: Bitmap,
         attachedIot: IotReading?,
@@ -58,7 +63,7 @@ class SoilItRepository(
     ): ScanRecord = withContext(Dispatchers.IO) {
         val result = inferenceEngine.classify(bitmap, modeOverride)
         val id = UUID.randomUUID().toString()
-        val savedImagePath = persistScanImage(id, bitmap)
+        val savedImagePath = persistCompactThumbnail(id, bitmap)
 
         val record = ScanRecord(
             id = id,
@@ -128,18 +133,42 @@ class SoilItRepository(
                 category = BilingualText("Kampanye SoilIt", "SoilIt Campaign"),
                 readTimeMinutes = 3,
                 dateLabel = item.createdAt?.take(10) ?: "Cloud",
-                accentHex = 0xFF244F36,
+                accentHex = 0xFF1D7A4E,
                 imageUrl = item.image
             )
         }
         curated + mappedRemote
     }
 
-    private fun persistScanImage(id: String, bitmap: Bitmap): String {
+    /**
+     * Persists a clean square 512px JPEG thumbnail (~35–55 KB) so History stays instant
+     * and never consumes excessive storage or RAM on budget phones.
+     */
+    private fun persistCompactThumbnail(id: String, source: Bitmap): String {
         val dir = File(context.filesDir, "scans").apply { mkdirs() }
         val file = File(dir, "scan_$id.jpg")
-        FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        val target = 512
+        val dim = min(source.width, source.height)
+        val x = (source.width - dim) / 2
+        val y = (source.height - dim) / 2
+        val square = if (source.width != source.height) {
+            Bitmap.createBitmap(source, x, y, dim, dim)
+        } else {
+            source
+        }
+        val outBmp = if (square.width > target) {
+            Bitmap.createScaledBitmap(square, target, target, true).also {
+                if (square !== source) square.recycle()
+            }
+        } else {
+            square
+        }
+        try {
+            FileOutputStream(file).use { out ->
+                outBmp.compress(Bitmap.CompressFormat.JPEG, 84, out)
+            }
+        } finally {
+            if (outBmp !== source) outBmp.recycle()
         }
         return file.absolutePath
     }

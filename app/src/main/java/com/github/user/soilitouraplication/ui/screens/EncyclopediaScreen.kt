@@ -1,6 +1,7 @@
 package com.github.user.soilitouraplication.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,21 +16,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Calculate
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,11 +36,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.user.soilitouraplication.data.catalog.SoilCatalog
 import com.github.user.soilitouraplication.data.model.FertilityTier
-import com.github.user.soilitouraplication.data.model.SoilProfile
-import com.github.user.soilitouraplication.ui.components.NutrientRatingChip
-import com.github.user.soilitouraplication.ui.components.SoilHealthRing
-import com.github.user.soilitouraplication.ui.components.SoilItCard
+import com.github.user.soilitouraplication.ui.components.IosGroupedSection
+import com.github.user.soilitouraplication.ui.components.IosHairline
+import com.github.user.soilitouraplication.ui.components.IosIcons
+import com.github.user.soilitouraplication.ui.components.IosNavigationBar
+import com.github.user.soilitouraplication.ui.components.IosPillTag
+import com.github.user.soilitouraplication.ui.components.IosRingGauge
+import com.github.user.soilitouraplication.ui.components.IosSearchBar
+import com.github.user.soilitouraplication.ui.components.NutrientColumn
 import com.github.user.soilitouraplication.ui.components.SoilStrataSwatch
+import com.github.user.soilitouraplication.ui.theme.IosSystemOrange
+import com.github.user.soilitouraplication.ui.theme.LocalIosColors
 import com.github.user.soilitouraplication.util.LocalLanguage
 import com.github.user.soilitouraplication.util.LocalStrings
 
@@ -57,6 +56,7 @@ fun EncyclopediaScreen(
 ) {
     val strings = LocalStrings.current
     val lang = LocalLanguage.current
+    val ios = LocalIosColors.current
 
     var query by remember { mutableStateOf("") }
     var selectedTier by remember { mutableStateOf<FertilityTier?>(null) }
@@ -79,151 +79,115 @@ fun EncyclopediaScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 112.dp)
+            .background(ios.groupedBackground)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(key = "atlas_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .padding(start = 20.dp, end = 16.dp, top = 14.dp)
             ) {
                 Text(
                     text = strings.atlasTitle,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.displayLarge,
+                    color = ios.label
                 )
                 Text(
                     text = strings.atlasSubtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ios.secondaryLabel
                 )
                 Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    placeholder = { Text(strings.searchSoilsHint) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) }
+                IosSearchBar(
+                    query = query,
+                    placeholder = strings.searchSoilsHint,
+                    onQueryChange = { query = it }
                 )
             }
+        }
+
+        item(key = "atlas_filters") {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 18.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
-                    FilterChip(
+                    IosPillTag(
+                        text = "${strings.filterAll} (11)",
                         selected = selectedTier == null,
-                        onClick = { selectedTier = null },
-                        label = { Text("${strings.filterAll} (11)") }
+                        onClick = { selectedTier = null }
                     )
                 }
                 item {
-                    FilterChip(
+                    IosPillTag(
+                        text = strings.filterHighFertility,
                         selected = selectedTier == FertilityTier.HIGH,
-                        onClick = { selectedTier = FertilityTier.HIGH },
-                        label = { Text(strings.filterHighFertility) }
+                        onClick = { selectedTier = FertilityTier.HIGH }
                     )
                 }
                 item {
-                    FilterChip(
+                    IosPillTag(
+                        text = strings.filterModerateFertility,
                         selected = selectedTier == FertilityTier.MODERATE,
-                        onClick = { selectedTier = FertilityTier.MODERATE },
-                        label = { Text(strings.filterModerateFertility) }
+                        onClick = { selectedTier = FertilityTier.MODERATE }
                     )
                 }
                 item {
-                    FilterChip(
+                    IosPillTag(
+                        text = strings.filterChallenging,
                         selected = selectedTier == FertilityTier.CHALLENGING,
-                        onClick = { selectedTier = FertilityTier.CHALLENGING },
-                        label = { Text(strings.filterChallenging) }
+                        onClick = { selectedTier = FertilityTier.CHALLENGING }
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
         }
 
-        items(filtered, key = { it.key }) { soil ->
-            SoilAtlasCard(
-                soil = soil,
-                onClick = { onOpenSoilDetail(soil.key) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun SoilAtlasCard(
-    soil: SoilProfile,
-    onClick: () -> Unit
-) {
-    val strings = LocalStrings.current
-    val lang = LocalLanguage.current
-
-    SoilItCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SoilStrataSwatch(
-                primaryHex = soil.primarySwatchHex,
-                secondaryHex = soil.secondarySwatchHex,
-                size = 54.dp
-            )
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = soil.name.get(lang),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = soil.subtitle.get(lang),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+        item(key = "atlas_grouped_list") {
+            IosGroupedSection {
+                filtered.forEachIndexed { idx, soil ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenSoilDetail(soil.key) }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        SoilStrataSwatch(soil.primarySwatchHex, soil.secondarySwatchHex, 44.dp)
+                        Spacer(Modifier.width(13.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = soil.name.get(lang),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = ios.label
+                            )
+                            Text(
+                                text = "pH ${soil.phMin}–${soil.phMax} • ${soil.crops.size} ${strings.cropsCountSuffix}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ios.secondaryLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "pH ${soil.phMin}–${soil.phMax}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            text = "${soil.fertilityScore}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ios.accent
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = IosIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = ios.tertiaryLabel.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp)
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = "${soil.crops.size} ${strings.cropsCountSuffix}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
+                    if (idx < filtered.lastIndex) IosHairline(startInset = 73.dp)
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            SoilHealthRing(
-                score = soil.fertilityScore,
-                label = strings.fertilityLabel,
-                ringSize = 64.dp
-            )
         }
     }
 }
@@ -236,160 +200,115 @@ fun SoilDetailScreen(
 ) {
     val strings = LocalStrings.current
     val lang = LocalLanguage.current
+    val ios = LocalIosColors.current
     val soil = SoilCatalog.findByKey(soilKey)
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 42.dp)
+            .background(ios.groupedBackground)
     ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
-                }
-                Spacer(Modifier.width(4.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = soil.name.get(lang),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = soil.scientificName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                SoilStrataSwatch(
-                    primaryHex = soil.primarySwatchHex,
-                    secondaryHex = soil.secondarySwatchHex,
-                    size = 44.dp
-                )
-                Spacer(Modifier.width(8.dp))
-            }
-        }
+        IosNavigationBar(
+            title = soil.name.get(lang),
+            onBack = onBack
+        )
 
-        item {
-            SoilItCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(soil.subtitle.get(lang), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.height(6.dp))
-                            Text(soil.description.get(lang), style = MaterialTheme.typography.bodyMedium)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 16.dp, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            item(key = "detail_hero") {
+                IosGroupedSection {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SoilStrataSwatch(soil.primarySwatchHex, soil.secondarySwatchHex, 56.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(soil.name.get(lang), style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = ios.label)
+                                Text(soil.scientificName, style = MaterialTheme.typography.bodySmall, color = ios.secondaryLabel)
+                            }
+                            IosRingGauge(score = soil.fertilityScore, ringSize = 58.dp, activeColor = ios.accent)
                         }
-                        Spacer(Modifier.width(12.dp))
-                        SoilHealthRing(score = soil.fertilityScore, label = strings.fertilityLabel)
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Button(
-                        onClick = { onOpenCalculator(soil.key) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.openInCalculator)
+                        Spacer(Modifier.height(12.dp))
+                        Text(soil.description.get(lang), style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = { onOpenCalculator(soil.key) },
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ios.accent, contentColor = Color.White)
+                        ) {
+                            Icon(IosIcons.Calculator, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.openInCalculator, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
-        }
 
-        item {
-            Spacer(Modifier.height(14.dp))
-            SoilItCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(strings.npkBaselineTitle, style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NutrientRatingChip("N", "Nitrogen", soil.nitrogen, Modifier.weight(1f))
-                        NutrientRatingChip("P", "Phosphorus", soil.phosphorus, Modifier.weight(1f))
-                        NutrientRatingChip("K", "Potassium", soil.potassium, Modifier.weight(1f))
+            item(key = "detail_specs") {
+                IosGroupedSection(header = strings.soilSpecsTitle) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        NutrientColumn("N", "Nitrogen", soil.nitrogen, Modifier.weight(1f))
+                        VerticalDivider(modifier = Modifier.height(44.dp), thickness = 0.5.dp, color = ios.hairline)
+                        NutrientColumn("P", "Phosphorus", soil.phosphorus, Modifier.weight(1f))
+                        VerticalDivider(modifier = Modifier.height(44.dp), thickness = 0.5.dp, color = ios.hairline)
+                        NutrientColumn("K", "Potassium", soil.potassium, Modifier.weight(1f))
                     }
-                    Spacer(Modifier.height(12.dp))
-                    SpecRow(strings.phRangeLabel, "${soil.phMin} – ${soil.phMax}")
-                    SpecRow(strings.moistureBandLabel, "${soil.idealMoistureMin}% – ${soil.idealMoistureMax}%")
-                    SpecRow(strings.textureLabel, soil.texture.get(lang))
-                    SpecRow(strings.drainageLabel, soil.drainage.get(lang))
-                    SpecRow(strings.organicMatterLabel, soil.organicMatter.get(lang))
-                    SpecRow(strings.regionsLabel, soil.regions.get(lang))
+                    IosHairline()
+                    SpecKeyValueRow(strings.phRangeLabel, "${soil.phMin} – ${soil.phMax}")
+                    IosHairline()
+                    SpecKeyValueRow(strings.moistureBandLabel, "${soil.idealMoistureMin}% – ${soil.idealMoistureMax}%")
+                    IosHairline()
+                    SpecKeyValueRow(strings.textureLabel, soil.texture.get(lang))
+                    IosHairline()
+                    SpecKeyValueRow(strings.drainageLabel, soil.drainage.get(lang))
+                    IosHairline()
+                    SpecKeyValueRow(strings.organicMatterLabel, soil.organicMatter.get(lang))
+                    IosHairline()
+                    SpecKeyValueRow(strings.regionsLabel, soil.regions.get(lang))
                 }
             }
-        }
 
-        item {
-            Spacer(Modifier.height(14.dp))
-            SoilItCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(strings.treatmentPlanTitle, style = MaterialTheme.typography.titleMedium)
+            item(key = "detail_treatment") {
+                IosGroupedSection(header = strings.treatmentPlanTitle) {
                     soil.treatmentPlan.forEachIndexed { idx, step ->
-                        Text("${idx + 1}. ${step.get(lang)}", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "${idx + 1}.  ${step.get(lang)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ios.label,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
+                        if (idx < soil.treatmentPlan.lastIndex) IosHairline()
                     }
                 }
             }
-        }
 
-        item {
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = "${strings.cropRecommendationsTitle} (${soil.crops.size})",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 18.dp)
-            )
-            Spacer(Modifier.height(8.dp))
-        }
-
-        items(soil.crops, key = { "${it.nameId}_${it.nameEn}" }) { crop ->
-            SoilItCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(crop.displayName(lang), style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "${crop.waterNeed.get(lang)} • ${crop.harvestCycle.get(lang)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row {
-                        repeat(crop.suitability) {
-                            Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFD99B26), modifier = Modifier.size(16.dp))
+            item(key = "detail_crops") {
+                IosGroupedSection(header = "${strings.cropRecommendationsTitle} (${soil.crops.size})") {
+                    soil.crops.forEachIndexed { idx, crop ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(crop.displayName(lang), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), color = ios.label)
+                                Text("${crop.waterNeed.get(lang)} • ${crop.harvestCycle.get(lang)}", style = MaterialTheme.typography.bodySmall, color = ios.secondaryLabel)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                repeat(crop.suitability) {
+                                    Icon(IosIcons.Star, contentDescription = null, tint = IosSystemOrange, modifier = Modifier.size(13.dp))
+                                }
+                            }
                         }
+                        if (idx < soil.crops.lastIndex) IosHairline()
                     }
                 }
             }

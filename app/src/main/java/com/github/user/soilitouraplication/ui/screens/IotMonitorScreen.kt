@@ -12,31 +12,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.github.user.soilitouraplication.data.model.AppLanguage
@@ -52,11 +43,18 @@ import com.github.user.soilitouraplication.data.model.IotPresetScenario
 import com.github.user.soilitouraplication.data.model.IotReading
 import com.github.user.soilitouraplication.data.model.IotSourceMode
 import com.github.user.soilitouraplication.domain.AgronomicCalculator
-import com.github.user.soilitouraplication.ui.components.ConditionStatusBadge
-import com.github.user.soilitouraplication.ui.components.SoilItCard
-import com.github.user.soilitouraplication.ui.components.TelemetryGaugeCard
-import com.github.user.soilitouraplication.ui.components.TelemetrySparklineChart
-import com.github.user.soilitouraplication.ui.theme.MoistureTertiary
+import com.github.user.soilitouraplication.ui.components.ConditionStatusPill
+import com.github.user.soilitouraplication.ui.components.IosGroupedSection
+import com.github.user.soilitouraplication.ui.components.IosIcons
+import com.github.user.soilitouraplication.ui.components.IosNavigationBar
+import com.github.user.soilitouraplication.ui.components.IosPillTag
+import com.github.user.soilitouraplication.ui.components.IosSegmentedControl
+import com.github.user.soilitouraplication.ui.components.IosSlider
+import com.github.user.soilitouraplication.ui.components.IosTelemetryChart
+import com.github.user.soilitouraplication.ui.components.IosTelemetryGaugeTile
+import com.github.user.soilitouraplication.ui.theme.IosSystemBlue
+import com.github.user.soilitouraplication.ui.theme.IosSystemOrange
+import com.github.user.soilitouraplication.ui.theme.LocalIosColors
 import com.github.user.soilitouraplication.util.LocalLanguage
 import com.github.user.soilitouraplication.util.LocalStrings
 import kotlin.math.roundToInt
@@ -69,6 +67,7 @@ fun IotMonitorScreen(
     sensorUrl: String,
     isPolling: Boolean,
     onBack: () -> Unit,
+    onSetStreamActive: (Boolean) -> Unit,
     onModeChange: (IotSourceMode) -> Unit,
     onSelectPreset: (IotPresetScenario) -> Unit,
     onUpdateSimValues: (Float, Float) -> Unit,
@@ -77,243 +76,202 @@ fun IotMonitorScreen(
 ) {
     val strings = LocalStrings.current
     val lang = LocalLanguage.current
+    val ios = LocalIosColors.current
     var urlInput by remember(sensorUrl) { mutableStateOf(sensorUrl) }
 
-    LazyColumn(
+    // Runs simulation coroutine STRICTLY while IoT Monitor is visible (0% idle CPU/battery)
+    DisposableEffect(Unit) {
+        onSetStreamActive(true)
+        onDispose { onSetStreamActive(false) }
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 48.dp)
+            .background(ios.groupedBackground)
     ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.iotTitle,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = currentReading.sensorLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                ConditionStatusBadge(status = currentReading.condition)
-                Spacer(Modifier.width(8.dp))
-            }
-        }
+        IosNavigationBar(
+            title = strings.iotTitle,
+            onBack = onBack,
+            trailing = { ConditionStatusPill(status = currentReading.condition) }
+        )
 
-        // Mode Switcher (Simulator vs Live ESP32)
-        item {
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                SegmentedButton(
-                    selected = iotMode == IotSourceMode.SIMULATOR,
-                    onClick = { onModeChange(IotSourceMode.SIMULATOR) },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2)
-                ) {
-                    Text(strings.iotModeSimulator)
-                }
-                SegmentedButton(
-                    selected = iotMode == IotSourceMode.LIVE_HTTP,
-                    onClick = { onModeChange(IotSourceMode.LIVE_HTTP) },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2)
-                ) {
-                    Text(strings.iotModeLive)
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-        }
-
-        // Dual Telemetry Arc Gauges
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                TelemetryGaugeCard(
-                    title = strings.moistureLabel,
-                    valueText = "${currentReading.moisturePercent.roundToInt()}%",
-                    progress = currentReading.moisturePercent / 100f,
-                    accentColor = MoistureTertiary,
-                    icon = Icons.Rounded.WaterDrop,
-                    rangeHint = "Ideal: 20–60%",
-                    modifier = Modifier.weight(1f)
-                )
-                TelemetryGaugeCard(
-                    title = strings.temperatureLabel,
-                    valueText = "${"%.1f".format(currentReading.temperatureCelsius)}°C",
-                    progress = (currentReading.temperatureCelsius / 50f).coerceIn(0f, 1f),
-                    accentColor = Color(0xFFD96B27),
-                    icon = Icons.Rounded.Thermostat,
-                    rangeHint = "Ideal: 11–30°C",
-                    modifier = Modifier.weight(1f)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 16.dp, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            item(key = "iot_mode") {
+                IosSegmentedControl(
+                    options = listOf(strings.iotModeSimulator, strings.iotModeLive),
+                    selectedIndex = if (iotMode == IotSourceMode.SIMULATOR) 0 else 1,
+                    onSelected = { idx ->
+                        onModeChange(if (idx == 0) IotSourceMode.SIMULATOR else IotSourceMode.LIVE_HTTP)
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
-            Spacer(Modifier.height(14.dp))
-        }
 
-        // Smart Agronomic Field Advice Banner
-        item {
-            val advice = AgronomicCalculator.iotFieldAdvice(
-                currentReading.temperatureCelsius,
-                currentReading.moisturePercent
-            )
-            SoilItCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = if (lang == AppLanguage.INDONESIAN) "Analisis Mikroklimat Tanah" else "Root-Zone Microclimate Advice",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+            item(key = "iot_gauges") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    IosTelemetryGaugeTile(
+                        title = strings.moistureLabel,
+                        valueText = "${currentReading.moisturePercent.roundToInt()}%",
+                        progress = currentReading.moisturePercent / 100f,
+                        accent = IosSystemBlue,
+                        icon = IosIcons.Droplet,
+                        rangeHint = "Ideal 20–60%",
+                        modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.height(4.dp))
+                    IosTelemetryGaugeTile(
+                        title = strings.temperatureLabel,
+                        valueText = "${"%.1f".format(currentReading.temperatureCelsius)}°C",
+                        progress = (currentReading.temperatureCelsius / 50f).coerceIn(0f, 1f),
+                        accent = IosSystemOrange,
+                        icon = IosIcons.Thermometer,
+                        rangeHint = "Ideal 11–30°C",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            item(key = "iot_advice") {
+                val advice = AgronomicCalculator.iotFieldAdvice(
+                    currentReading.temperatureCelsius,
+                    currentReading.moisturePercent
+                )
+                IosGroupedSection(
+                    header = if (lang == AppLanguage.INDONESIAN) "Analisis Mikroklimat" else "Microclimate Analysis"
+                ) {
                     Text(
                         text = advice.get(lang),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = ios.label,
+                        modifier = Modifier.padding(16.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(14.dp))
-        }
 
-        // Real-Time Dual Sparkline Trend Chart
-        item {
-            SoilItCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(strings.trendChartTitle, style = MaterialTheme.typography.titleSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            LegendDot(MoistureTertiary, "%")
-                            LegendDot(Color(0xFFD96B27), "°C")
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    TelemetrySparklineChart(readings = history)
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-        }
-
-        // Mode-Specific Controls
-        if (iotMode == IotSourceMode.SIMULATOR) {
-            item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text(strings.scenariosTitle, style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(8.dp))
-                }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(IotPresetScenario.entries) { preset ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { onSelectPreset(preset) },
-                            label = {
-                                Text(
-                                    if (lang == AppLanguage.INDONESIAN) preset.labelId else preset.labelEn
-                                )
-                            }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                SoilItCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+            item(key = "iot_chart") {
+                IosGroupedSection(
+                    header = strings.trendChartTitle,
+                    footer = currentReading.sensorLabel
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(strings.moistureLabel, style = MaterialTheme.typography.labelLarge)
-                            Text("${currentReading.moisturePercent.roundToInt()}%", fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            LegendPill(IosSystemBlue, "${strings.moistureLabel} (%)")
+                            Spacer(Modifier.width(12.dp))
+                            LegendPill(IosSystemOrange, "${strings.temperatureLabel} (°C)")
                         }
-                        Slider(
-                            value = currentReading.moisturePercent,
-                            onValueChange = { onUpdateSimValues(currentReading.temperatureCelsius, it) },
-                            valueRange = 2f..96f
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(strings.temperatureLabel, style = MaterialTheme.typography.labelLarge)
-                            Text("${"%.1f".format(currentReading.temperatureCelsius)}°C", fontWeight = FontWeight.Bold)
-                        }
-                        Slider(
-                            value = currentReading.temperatureCelsius,
-                            onValueChange = { onUpdateSimValues(it, currentReading.moisturePercent) },
-                            valueRange = 6f..42f
-                        )
+                        Spacer(Modifier.height(10.dp))
+                        IosTelemetryChart(readings = history)
                     }
                 }
             }
-        } else {
-            item {
-                SoilItCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(strings.liveEndpointLabel, style = MaterialTheme.typography.titleSmall)
-                        OutlinedTextField(
-                            value = urlInput,
-                            onValueChange = { urlInput = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            placeholder = { Text("http://192.168.0.9/sensor") }
-                        )
+
+            if (iotMode == IotSourceMode.SIMULATOR) {
+                item(key = "sim_presets") {
+                    Column {
                         Text(
-                            text = "JSON: {\"temperature\": 26.5, \"moisture\": 48, \"condition\": \"Good\"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = strings.scenariosTitle.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = ios.tertiaryLabel,
+                            modifier = Modifier.padding(start = 30.dp, bottom = 8.dp)
                         )
-                        Button(
-                            onClick = {
-                                onUpdateSensorUrl(urlInput)
-                                onPollNow()
-                            },
-                            enabled = !isPolling,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp)
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (isPolling) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                            } else {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            items(IotPresetScenario.entries) { preset ->
+                                IosPillTag(
+                                    text = if (lang == AppLanguage.INDONESIAN) preset.labelId else preset.labelEn,
+                                    selected = false,
+                                    onClick = { onSelectPreset(preset) }
+                                )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.pollNowBtn)
+                        }
+                    }
+                }
+
+                item(key = "sim_sliders") {
+                    IosGroupedSection(header = "Manual Calibration") {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.moistureLabel, style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                                Text("${currentReading.moisturePercent.roundToInt()}%", style = MaterialTheme.typography.titleMedium, color = IosSystemBlue)
+                            }
+                            IosSlider(
+                                value = currentReading.moisturePercent,
+                                valueRange = 2f..96f,
+                                onValueChange = { onUpdateSimValues(currentReading.temperatureCelsius, it) },
+                                activeColor = IosSystemBlue
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.temperatureLabel, style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                                Text("${"%.1f".format(currentReading.temperatureCelsius)}°C", style = MaterialTheme.typography.titleMedium, color = IosSystemOrange)
+                            }
+                            IosSlider(
+                                value = currentReading.temperatureCelsius,
+                                valueRange = 6f..42f,
+                                onValueChange = { onUpdateSimValues(it, currentReading.moisturePercent) },
+                                activeColor = IosSystemOrange
+                            )
+                        }
+                    }
+                }
+            } else {
+                item(key = "live_endpoint") {
+                    IosGroupedSection(
+                        header = strings.liveEndpointLabel,
+                        footer = "Expected JSON: {\"temperature\": 26.5, \"moisture\": 48}"
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ios.fill)
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                            ) {
+                                BasicTextField(
+                                    value = urlInput,
+                                    onValueChange = { urlInput = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ios.label),
+                                    cursorBrush = SolidColor(ios.accent),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    onUpdateSensorUrl(urlInput)
+                                    onPollNow()
+                                },
+                                enabled = !isPolling,
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = ios.accent, contentColor = Color.White)
+                            ) {
+                                if (isPolling) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                                } else {
+                                    Icon(IosIcons.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.pollNowBtn, style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
@@ -323,15 +281,11 @@ fun IotMonitorScreen(
 }
 
 @Composable
-private fun LegendDot(color: Color, label: String) {
+private fun LegendPill(color: Color, label: String) {
+    val ios = LocalIosColors.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(5.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = ios.secondaryLabel)
     }
 }

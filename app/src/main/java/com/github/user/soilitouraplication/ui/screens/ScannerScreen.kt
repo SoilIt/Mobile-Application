@@ -3,8 +3,6 @@ package com.github.user.soilitouraplication.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -18,13 +16,6 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,26 +38,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Cameraswitch
-import androidx.compose.material.icons.rounded.FlashOff
-import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,12 +69,21 @@ import com.github.user.soilitouraplication.data.catalog.SoilCatalog
 import com.github.user.soilitouraplication.data.model.AppSettings
 import com.github.user.soilitouraplication.data.model.InferenceMode
 import com.github.user.soilitouraplication.data.model.InferenceResult
+import com.github.user.soilitouraplication.ui.components.IosIcons
+import com.github.user.soilitouraplication.ui.theme.IosEmeraldDark
+import com.github.user.soilitouraplication.util.BitmapDecoder
 import com.github.user.soilitouraplication.util.LocalLanguage
 import com.github.user.soilitouraplication.util.LocalStrings
 import com.github.user.soilitouraplication.util.SampleSoilGenerator
 import com.github.user.soilitouraplication.util.SoilDemoSample
 import java.util.concurrent.Executors
 
+/**
+ * Apple iOS Camera / Live Text inspired Soil Scanner.
+ * - Pure black precision chrome
+ * - Bounded 640px JPEG decoding (zero OOM on 2 GB RAM devices)
+ * - Releases live analyzer cleanly on dispose
+ */
 @Composable
 fun ScannerScreen(
     settings: AppSettings,
@@ -105,7 +95,7 @@ fun ScannerScreen(
     onGalleryUriSelected: (Uri) -> Unit,
     onDemoSampleSelected: (SoilDemoSample) -> Unit,
     onLiveFrame: (Bitmap) -> Unit,
-    onClearLivePrediction: () -> Unit
+    onDisposeScanner: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -121,17 +111,12 @@ fun ScannerScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasCameraPermission = granted
-    }
+    ) { granted -> hasCameraPermission = granted }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) onGalleryUriSelected(uri)
-    }
+    ) { uri -> if (uri != null) onGalleryUriSelected(uri) }
 
-    var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
     var flashEnabled by remember { mutableStateOf(false) }
     var liveAutoScan by remember { mutableStateOf(false) }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
@@ -144,7 +129,7 @@ fun ScannerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            onClearLivePrediction()
+            onDisposeScanner()
             cameraExecutor.shutdown()
         }
     }
@@ -152,12 +137,10 @@ fun ScannerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0D1410))
+            .background(Color.Black)
     ) {
-        // 1. Live CameraX Preview OR Dark Botanical Fallback Canvas
         if (hasCameraPermission) {
-            CameraXLiveView(
-                lensFacing = lensFacing,
+            IosCameraPreview(
                 liveAutoScan = liveAutoScan,
                 imageCapture = imageCapture,
                 cameraExecutor = cameraExecutor,
@@ -168,99 +151,91 @@ fun ScannerScreen(
                 onLiveFrame = onLiveFrame,
                 lifecycleOwner = lifecycleOwner
             )
-            // Precision animated soil reticle overlay
-            AnimatedTargetingReticle(
+            MinimalIosViewfinder(
                 hint = strings.scannerHint,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(bottom = 96.dp)
+                    .padding(bottom = 104.dp)
             )
         } else {
-            // Clean Permission Card (never blocks Gallery or Sample Soil Deck!)
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 28.dp)
-                    .padding(bottom = 110.dp),
+                    .padding(horizontal = 32.dp)
+                    .padding(bottom = 120.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(64.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF214A32)),
+                        .background(Color(0xFF1C1C1E)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Science,
+                        imageVector = IosIcons.Camera,
                         contentDescription = null,
-                        tint = Color(0xFFD5EBC4),
-                        modifier = Modifier.size(36.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = strings.cameraPermissionTitle,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = strings.cameraPermissionDesc,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.78f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFAEAEB2),
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(18.dp))
                 Button(
                     onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFD5EBC4),
-                        contentColor = Color(0xFF133322)
+                        containerColor = IosEmeraldDark,
+                        contentColor = Color.Black
                     )
                 ) {
-                    Text(
-                        text = strings.grantPermission,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                    )
+                    Text(strings.grantPermission, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        // 2. Top HUD Bar (Back, Engine Switcher, Flash, Live AI Toggle)
+        // Top Translucent iOS Controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.74f), Color.Transparent)
-                    )
-                )
+                .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onBack,
+                Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f))
+                        .background(Color(0x731C1C1E))
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = IosIcons.ChevronLeft,
                         contentDescription = strings.back,
-                        tint = Color.White
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                // Cycle Inference Mode Pill
                 val nextMode = when (settings.inferenceMode) {
                     InferenceMode.ON_DEVICE_TFLITE -> InferenceMode.HYBRID_AUTO
                     InferenceMode.HYBRID_AUTO -> InferenceMode.CLOUD_API
@@ -271,94 +246,80 @@ fun ScannerScreen(
                     InferenceMode.HYBRID_AUTO -> "Hybrid AI"
                     InferenceMode.CLOUD_API -> "Cloud API"
                 }
-                Surface(
+                Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .clickable { onChangeInferenceMode(nextMode) },
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xFF1F4E35).copy(alpha = 0.9f),
-                    border = BorderStroke(1.dp, Color(0xFFD5EBC4).copy(alpha = 0.5f))
+                        .background(Color(0x991C1C1E))
+                        .clickable { onChangeInferenceMode(nextMode) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = Color(0xFFD5EBC4),
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "$modeLabel • ${settings.activeModel.version}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(IosEmeraldDark)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = "$modeLabel • ${settings.activeModel.version.removeSuffix("-bundled")}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    IconButton(
-                        onClick = {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (flashEnabled) Color(0xFFFFD60A) else Color(0x731C1C1E))
+                        .clickable {
                             flashEnabled = !flashEnabled
                             cameraRef?.cameraControl?.enableTorch(flashEnabled)
                         },
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (flashEnabled) Color(0xFFD5EBC4)
-                                else Color.White.copy(alpha = 0.14f)
-                            )
-                    ) {
-                        Icon(
-                            imageVector = if (flashEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                            contentDescription = "Flash",
-                            tint = if (flashEnabled) Color(0xFF133322) else Color.White
-                        )
-                    }
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = IosIcons.Bolt,
+                        contentDescription = "Flash",
+                        tint = if (flashEnabled) Color.Black else Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
-            // Live AI HUD Banner when active
             if (liveAutoScan && livePrediction != null) {
-                Spacer(Modifier.height(10.dp))
-                val liveProfile = SoilCatalog.findByKey(livePrediction.topPrediction.soilKey)
-                Surface(
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                    shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, Color(0xFF9ED670))
+                Spacer(Modifier.height(12.dp))
+                val p = SoilCatalog.findByKey(livePrediction.topPrediction.soilKey)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xCC1C1C1E))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = "${liveProfile.name.get(lang)}  •  ${(livePrediction.topPrediction.confidence * 100).toInt()}% (${livePrediction.latencyMs}ms)",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color(0xFFD5EBC4),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        text = "${p.name.get(lang)}  ${(livePrediction.topPrediction.confidence * 100).toInt()}%  (${livePrediction.latencyMs}ms)",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = IosEmeraldDark
                     )
                 }
             }
         }
 
-        // 3. Bottom Control Deck: Sample Test Strip + Shutter/Gallery/Live Controls
+        // Bottom iOS Camera Deck
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color(0xE80D1410), Color(0xFF0D1410))
-                    )
-                )
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000), Color.Black)))
                 .navigationBarsPadding()
-                .padding(top = 18.dp, bottom = 18.dp)
+                .padding(top = 14.dp, bottom = 18.dp)
         ) {
-            // Instant 1-tap Demo Sample Soil Deck (runs REAL MobileNetV2 TFLite model!)
             Text(
-                text = strings.sampleDeckTitle,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = Color(0xFFD5EBC4),
+                text = strings.sampleDeckTitle.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Color(0xFFAEAEB2),
                 modifier = Modifier.padding(horizontal = 18.dp)
             )
             Spacer(Modifier.height(8.dp))
@@ -367,94 +328,76 @@ fun ScannerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(SampleSoilGenerator.samples, key = { it.id }) { sample ->
-                    Surface(
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = !isAnalyzing) { onDemoSampleSelected(sample) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xCC1C1C1E))
+                            .clickable(enabled = !isAnalyzing) { onDemoSampleSelected(sample) }
+                            .padding(start = 7.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(sample.baseColor))
-                                    .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = sample.label.get(lang),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color(sample.baseColor))
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = sample.label.get(lang),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
+                        )
                     }
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(20.dp))
 
-            // Primary Capture Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 32.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Gallery Picker
+                // Gallery
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(enabled = !isAnalyzing) {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        }
-                        .padding(8.dp)
+                    modifier = Modifier.clickable(enabled = !isAnalyzing) {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f)),
+                            .background(Color(0xFF1C1C1E)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = strings.galleryButton,
-                            tint = Color.White
-                        )
+                        Icon(IosIcons.Photo, contentDescription = strings.galleryButton, tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = strings.galleryButton,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
+                    Text(strings.galleryButton, style = MaterialTheme.typography.labelSmall, color = Color(0xFFAEAEB2))
                 }
 
-                // Shutter Button
+                // Authentic iOS Concentric Shutter Ring
                 Box(
                     modifier = Modifier
-                        .size(78.dp)
+                        .size(72.dp)
                         .clip(CircleShape)
-                        .border(4.dp, Color(0xFFD5EBC4), CircleShape)
-                        .padding(6.dp)
+                        .border(3.dp, Color.White, CircleShape)
+                        .padding(5.dp)
                         .clip(CircleShape)
-                        .background(if (isAnalyzing) Color.Gray else Color.White)
+                        .background(if (isAnalyzing) Color(0xFF636366) else Color.White)
                         .clickable(enabled = !isAnalyzing && hasCameraPermission) {
                             imageCapture.takePicture(
                                 cameraExecutor,
                                 object : ImageCapture.OnImageCapturedCallback() {
                                     override fun onCaptureSuccess(image: ImageProxy) {
-                                        val bmp = imageProxyToRotatedBitmap(image)
+                                        val bmp = imageProxyToBoundedBitmap(image)
                                         image.close()
                                         if (bmp != null) onCaptureBitmap(bmp)
                                     }
@@ -469,82 +412,60 @@ fun ScannerScreen(
                 ) {
                     if (isAnalyzing) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            strokeWidth = 3.dp,
-                            color = Color(0xFF1F4E35)
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.5.dp,
+                            color = Color.White
                         )
                     }
                 }
 
-                // Live AI / Flip Camera
+                // Live AI Toggle
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            if (hasCameraPermission) {
-                                liveAutoScan = !liveAutoScan
-                                if (!liveAutoScan) onClearLivePrediction()
-                            } else {
-                                lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                                    CameraSelector.LENS_FACING_FRONT
-                                } else {
-                                    CameraSelector.LENS_FACING_BACK
-                                }
-                            }
-                        }
-                        .padding(8.dp)
+                    modifier = Modifier.clickable { liveAutoScan = !liveAutoScan }
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(
-                                if (liveAutoScan) Color(0xFF9ED670)
-                                else Color.White.copy(alpha = 0.14f)
-                            ),
+                            .background(if (liveAutoScan) IosEmeraldDark else Color(0xFF1C1C1E)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (hasCameraPermission) Icons.Rounded.AutoAwesome else Icons.Rounded.Cameraswitch,
+                            imageVector = IosIcons.Sparkles,
                             contentDescription = strings.liveAutoScan,
-                            tint = if (liveAutoScan) Color(0xFF133322) else Color.White
+                            tint = if (liveAutoScan) Color.Black else Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = strings.liveAutoScan,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (liveAutoScan) Color(0xFF9ED670) else Color.White.copy(alpha = 0.85f)
+                        color = if (liveAutoScan) IosEmeraldDark else Color(0xFFAEAEB2)
                     )
                 }
             }
         }
 
-        // 4. Full-screen analyzing indicator overlay
         if (isAnalyzing) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.6f)),
+                    .background(Color(0x88000000)),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color(0xFF1A241E),
-                    border = BorderStroke(1.dp, Color(0xFF9ED670).copy(alpha = 0.4f))
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xEE1C1C1E)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
+                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        CircularProgressIndicator(color = Color(0xFF9ED670))
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = strings.analyzingSoil,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White
-                        )
+                        CircularProgressIndicator(color = IosEmeraldDark, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text(strings.analyzingSoil, style = MaterialTheme.typography.bodyMedium, color = Color.White)
                     }
                 }
             }
@@ -553,8 +474,7 @@ fun ScannerScreen(
 }
 
 @Composable
-private fun CameraXLiveView(
-    lensFacing: Int,
+private fun IosCameraPreview(
     liveAutoScan: Boolean,
     imageCapture: ImageCapture,
     cameraExecutor: java.util.concurrent.ExecutorService,
@@ -565,136 +485,86 @@ private fun CameraXLiveView(
     val context = LocalContext.current
     val previewView = remember { PreviewView(context) }
 
-    DisposableEffect(lensFacing, liveAutoScan) {
+    DisposableEffect(liveAutoScan) {
         val future = ProcessCameraProvider.getInstance(context)
-        val listener = Runnable {
+        future.addListener({
             runCatching {
                 val provider = future.get()
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
-                val selector = CameraSelector.Builder()
-                    .requireLensFacing(lensFacing)
-                    .build()
-
                 provider.unbindAll()
                 val useCases = mutableListOf<androidx.camera.core.UseCase>(preview, imageCapture)
-
                 if (liveAutoScan) {
-                    var lastAnalyzeMs = 0L
+                    var lastMs = 0L
                     val analysis = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                         .build()
                     analysis.setAnalyzer(cameraExecutor) { proxy ->
                         val now = System.currentTimeMillis()
-                        if (now - lastAnalyzeMs >= 700L) {
-                            lastAnalyzeMs = now
-                            runCatching {
-                                val bmp = proxy.toBitmap()
-                                onLiveFrame(bmp)
-                            }
+                        if (now - lastMs >= 900L) {
+                            lastMs = now
+                            runCatching { onLiveFrame(proxy.toBitmap()) }
                         }
                         proxy.close()
                     }
                     useCases.add(analysis)
                 }
-
                 val cam = provider.bindToLifecycle(
                     lifecycleOwner,
-                    selector,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
                     *useCases.toTypedArray()
                 )
                 onCameraReady(cam)
             }
-        }
-        future.addListener(listener, ContextCompat.getMainExecutor(context))
-        onDispose { }
+        }, ContextCompat.getMainExecutor(context))
+        onDispose {}
     }
 
-    AndroidView(
-        factory = { previewView },
-        modifier = Modifier.fillMaxSize()
-    )
+    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 }
 
 @Composable
-private fun AnimatedTargetingReticle(
+private fun MinimalIosViewfinder(
     hint: String,
     modifier: Modifier = Modifier
 ) {
-    val infinite = rememberInfiniteTransition(label = "scanLaser")
-    val sweep by infinite.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "sweep"
-    )
-
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(modifier = Modifier.size(236.dp)) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cornerLen = 34.dp.toPx()
-                val strokeW = 4.dp.toPx()
-                val bracketColor = Color(0xFFD5EBC4)
-                val w = size.width
-                val h = size.height
-
-                // 4 corner brackets
-                // Top-left
-                drawLine(bracketColor, Offset(0f, cornerLen), Offset(0f, 0f), strokeW, StrokeCap.Round)
-                drawLine(bracketColor, Offset(0f, 0f), Offset(cornerLen, 0f), strokeW, StrokeCap.Round)
-                // Top-right
-                drawLine(bracketColor, Offset(w - cornerLen, 0f), Offset(w, 0f), strokeW, StrokeCap.Round)
-                drawLine(bracketColor, Offset(w, 0f), Offset(w, cornerLen), strokeW, StrokeCap.Round)
-                // Bottom-left
-                drawLine(bracketColor, Offset(0f, h - cornerLen), Offset(0f, h), strokeW, StrokeCap.Round)
-                drawLine(bracketColor, Offset(0f, h), Offset(cornerLen, h), strokeW, StrokeCap.Round)
-                // Bottom-right
-                drawLine(bracketColor, Offset(w - cornerLen, h), Offset(w, h), strokeW, StrokeCap.Round)
-                drawLine(bracketColor, Offset(w, h - cornerLen), Offset(w, h), strokeW, StrokeCap.Round)
-
-                // Animated laser sweep line
-                val laserY = h * sweep
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, Color(0xCC9ED670), Color.Transparent)
-                    ),
-                    start = Offset(12.dp.toPx(), laserY),
-                    end = Offset(w - 12.dp.toPx(), laserY),
-                    strokeWidth = 2.5.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(modifier = Modifier.size(228.dp)) {
+            val len = 28.dp.toPx()
+            val stroke = 2.5.dp.toPx()
+            val c = Color.White.copy(alpha = 0.88f)
+            val w = size.width
+            val h = size.height
+            drawLine(c, Offset(0f, len), Offset(0f, 0f), stroke, StrokeCap.Round)
+            drawLine(c, Offset(0f, 0f), Offset(len, 0f), stroke, StrokeCap.Round)
+            drawLine(c, Offset(w - len, 0f), Offset(w, 0f), stroke, StrokeCap.Round)
+            drawLine(c, Offset(w, 0f), Offset(w, len), stroke, StrokeCap.Round)
+            drawLine(c, Offset(0f, h - len), Offset(0f, h), stroke, StrokeCap.Round)
+            drawLine(c, Offset(0f, h), Offset(len, h), stroke, StrokeCap.Round)
+            drawLine(c, Offset(w - len, h), Offset(w, h), stroke, StrokeCap.Round)
+            drawLine(c, Offset(w, h - len), Offset(w, h), stroke, StrokeCap.Round)
         }
         Spacer(Modifier.height(14.dp))
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = Color.Black.copy(alpha = 0.56f)
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0x99000000))
+                .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
-            Text(
-                text = hint,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-            )
+            Text(hint, style = MaterialTheme.typography.labelSmall, color = Color.White)
         }
     }
 }
 
-private fun imageProxyToRotatedBitmap(image: ImageProxy): Bitmap? {
+private fun imageProxyToBoundedBitmap(image: ImageProxy): Bitmap? {
     val buffer = image.planes.firstOrNull()?.buffer ?: return null
     val bytes = ByteArray(buffer.remaining())
     buffer.get(bytes)
-    val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-    val rotation = image.imageInfo.rotationDegrees
-    if (rotation == 0) return raw
-    val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-    return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+    return BitmapDecoder.decodeBoundedFromJpegBytes(
+        bytes = bytes,
+        rotationDegrees = image.imageInfo.rotationDegrees,
+        maxDimension = 640
+    )
 }

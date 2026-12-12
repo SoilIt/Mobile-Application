@@ -1,7 +1,9 @@
 package com.github.user.soilitouraplication.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,17 +19,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Sensors
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,11 +41,16 @@ import com.github.user.soilitouraplication.data.catalog.SoilCatalog
 import com.github.user.soilitouraplication.data.model.AppLanguage
 import com.github.user.soilitouraplication.data.model.IotReading
 import com.github.user.soilitouraplication.domain.AgronomicCalculator
-import com.github.user.soilitouraplication.domain.PhActionType
-import com.github.user.soilitouraplication.ui.components.ConditionStatusBadge
-import com.github.user.soilitouraplication.ui.components.SoilItCard
-import com.github.user.soilitouraplication.ui.theme.MoistureTertiary
-import com.github.user.soilitouraplication.ui.theme.StatusGood
+import com.github.user.soilitouraplication.ui.components.ConditionStatusPill
+import com.github.user.soilitouraplication.ui.components.IosGroupedSection
+import com.github.user.soilitouraplication.ui.components.IosHairline
+import com.github.user.soilitouraplication.ui.components.IosIcons
+import com.github.user.soilitouraplication.ui.components.IosPillTag
+import com.github.user.soilitouraplication.ui.components.IosSegmentedControl
+import com.github.user.soilitouraplication.ui.components.IosSlider
+import com.github.user.soilitouraplication.ui.theme.IosSystemBlue
+import com.github.user.soilitouraplication.ui.theme.IosSystemOrange
+import com.github.user.soilitouraplication.ui.theme.LocalIosColors
 import com.github.user.soilitouraplication.util.LocalLanguage
 import com.github.user.soilitouraplication.util.LocalStrings
 import kotlin.math.roundToInt
@@ -61,6 +62,7 @@ fun CalculatorScreen(
 ) {
     val strings = LocalStrings.current
     val lang = LocalLanguage.current
+    val ios = LocalIosColors.current
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var soilKey by remember { mutableStateOf(preselectedSoilKey) }
@@ -78,387 +80,304 @@ fun CalculatorScreen(
     var rowSpacingCm by remember(selectedCropId) { mutableIntStateOf(crop.defaultRowSpacingCm) }
     var plantSpacingCm by remember(selectedCropId) { mutableIntStateOf(crop.defaultPlantSpacingCm) }
 
-    LaunchedEffect(preselectedSoilKey) {
-        soilKey = preselectedSoilKey
+    LaunchedEffect(preselectedSoilKey) { soilKey = preselectedSoilKey }
+
+    val tabs = remember(strings) {
+        listOf(
+            strings.calcTabFertilizer,
+            strings.calcTabPh,
+            strings.calcTabIrrigation,
+            strings.calcTabSpacing
+        )
     }
 
-    val tabs = listOf(
-        strings.calcTabFertilizer,
-        strings.calcTabPh,
-        strings.calcTabIrrigation,
-        strings.calcTabSpacing
-    )
-
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
+            .background(ios.groupedBackground)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
-            Text(
-                text = strings.calcTitle,
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
-            )
-            Text(
-                text = if (lang == AppLanguage.INDONESIAN)
-                    "Perhitungan presisi berdasarkan profil hara & penyangga tanah Anda"
-                else
-                    "Precision agronomy tuned to your soil's native NPK & buffer capacity",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        ScrollableTabRow(
-            selectedTabIndex = selectedTab,
-            edgePadding = 16.dp,
-            containerColor = Color.Transparent,
-            divider = {}
-        ) {
-            tabs.forEachIndexed { idx, title ->
-                Tab(
-                    selected = selectedTab == idx,
-                    onClick = { selectedTab = idx },
-                    text = {
-                        Text(
-                            text = title,
-                            fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
+        item(key = "calc_header") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 16.dp, top = 14.dp)
+            ) {
+                Text(
+                    text = strings.calcTitle,
+                    style = MaterialTheme.typography.displayLarge,
+                    color = ios.label
+                )
+                Spacer(Modifier.height(14.dp))
+                IosSegmentedControl(
+                    options = tabs,
+                    selectedIndex = selectedTab,
+                    onSelected = { selectedTab = it }
                 )
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Soil selector (used by NPK, pH, Irrigation)
-            if (selectedTab != 3) {
-                item {
-                    Column {
-                        Text(strings.selectSoilLabel, style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.height(6.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(SoilCatalog.allSoils, key = { it.key }) { itemSoil ->
-                                FilterChip(
-                                    selected = itemSoil.key == soil.key,
-                                    onClick = { soilKey = itemSoil.key },
-                                    label = { Text(itemSoil.name.get(lang).removePrefix("Tanah ")) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Crop selector (used by NPK, Irrigation, Spacing)
-            if (selectedTab != 1) {
-                item {
-                    Column {
-                        Text(strings.selectCropLabel, style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.height(6.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(AgronomicCalculator.cropPresets, key = { it.id }) { preset ->
-                                FilterChip(
-                                    selected = preset.id == crop.id,
-                                    onClick = { selectedCropId = preset.id },
-                                    label = { Text(preset.name.get(lang)) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Land Area Control (all tabs)
-            item {
-                SoilItCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(strings.landAreaLabel, style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                text = "${areaM2.roundToInt()} m² (${"%.2f".format(areaM2 / 10_000f)} ha)",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
+        if (selectedTab != 3) {
+            item(key = "soil_picker") {
+                Column {
+                    Text(
+                        text = strings.selectSoilLabel.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = ios.tertiaryLabel,
+                        modifier = Modifier.padding(start = 30.dp, bottom = 8.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(SoilCatalog.allSoils, key = { it.key }) { itemSoil ->
+                            IosPillTag(
+                                text = itemSoil.name.get(lang).removePrefix("Tanah "),
+                                selected = itemSoil.key == soil.key,
+                                onClick = { soilKey = itemSoil.key }
                             )
                         }
-                        Slider(
-                            value = areaM2,
-                            onValueChange = { areaM2 = (it / 50f).roundToInt() * 50f },
-                            valueRange = 50f..20_000f
+                    }
+                }
+            }
+        }
+
+        if (selectedTab != 1) {
+            item(key = "crop_picker") {
+                Column {
+                    Text(
+                        text = strings.selectCropLabel.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = ios.tertiaryLabel,
+                        modifier = Modifier.padding(start = 30.dp, bottom = 8.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(AgronomicCalculator.cropPresets, key = { it.id }) { preset ->
+                            IosPillTag(
+                                text = preset.name.get(lang),
+                                selected = preset.id == crop.id,
+                                onClick = { selectedCropId = preset.id }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Land Area Input Card (iOS Slider)
+        item(key = "area_input") {
+            IosGroupedSection(header = strings.landAreaLabel) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${areaM2.roundToInt()} m²",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ios.label
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(100f to "100m²", 1000f to "1000m²", 5000f to "0.5 ha", 10000f to "1 ha").forEach { (v, lbl) ->
-                                FilterChip(
-                                    selected = areaM2.roundToInt() == v.roundToInt(),
-                                    onClick = { areaM2 = v },
-                                    label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                        Text(
+                            text = "${"%.2f".format(areaM2 / 10_000f)} ha",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ios.accent
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    IosSlider(
+                        value = areaM2,
+                        valueRange = 50f..20_000f,
+                        onValueChange = { areaM2 = (it / 50f).roundToInt() * 50f }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(100f to "100 m²", 1000f to "1000 m²", 5000f to "0.5 ha", 10000f to "1 ha").forEach { (v, lbl) ->
+                            val active = areaM2.roundToInt() == v.roundToInt()
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (active) ios.accentSoft else ios.fill.copy(alpha = 0.7f))
+                                    .clickable { areaM2 = v }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (active) ios.accent else ios.secondaryLabel
                                 )
                             }
                         }
                     }
                 }
             }
+        }
 
-            when (selectedTab) {
-                0 -> {
-                    // NPK Fertilizer Result
-                    val plan = AgronomicCalculator.calculateFertilizer(soil, crop, areaM2.toDouble())
-                    item {
-                        SoilItCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = if (lang == AppLanguage.INDONESIAN)
-                                        "Rekomendasi Dosis Pupuk (${crop.name.id} • ${soil.name.id})"
-                                    else
-                                        "Fertilizer Dosage Plan (${crop.name.en} • ${soil.name.en})",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CalcMetricBox("Urea (46% N)", "${"%.1f".format(plan.ureaKg)} kg", Modifier.weight(1f))
-                                    CalcMetricBox("SP-36 (P)", "${"%.1f".format(plan.sp36Kg)} kg", Modifier.weight(1f))
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CalcMetricBox("KCl (60% K)", "${"%.1f".format(plan.kclKg)} kg", Modifier.weight(1f))
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Kompos Organik" else "Organic Compost",
-                                        "${"%.0f".format(plan.compostKg)} kg",
-                                        Modifier.weight(1f)
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surface
-                                ) {
-                                    Text(
-                                        text = if (lang == AppLanguage.INDONESIAN)
-                                            "Jadwal Pemupukan N: ${plan.basalNPercent}% dasar saat tanam • ${plan.topDress1NPercent}% susulan 1 (HST 21) • ${plan.topDress2NPercent}% susulan 2 (HST 42). Seluruh SP-36 & kompos diberikan saat olah tanah."
-                                        else
-                                            "Nitrogen Split Schedule: ${plan.basalNPercent}% basal at planting • ${plan.topDress1NPercent}% top-dress 1 (DAP 21) • ${plan.topDress2NPercent}% top-dress 2 (DAP 42). Incorporate all SP-36 & compost at bed prep.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
-                                }
+        when (selectedTab) {
+            0 -> {
+                val plan = AgronomicCalculator.calculateFertilizer(soil, crop, areaM2.toDouble())
+                item(key = "res_npk") {
+                    IosGroupedSection(
+                        header = if (lang == AppLanguage.INDONESIAN) "Rekomendasi Dosis Pupuk" else "Fertilizer Dosage Plan",
+                        footer = if (lang == AppLanguage.INDONESIAN)
+                            "Jadwal N: ${plan.basalNPercent}% dasar • ${plan.topDress1NPercent}% susulan 1 (HST 21) • ${plan.topDress2NPercent}% susulan 2 (HST 42)."
+                        else
+                            "Nitrogen split: ${plan.basalNPercent}% basal • ${plan.topDress1NPercent}% top-dress 1 (DAP 21) • ${plan.topDress2NPercent}% top-dress 2 (DAP 42)."
+                    ) {
+                        TwoColumnMetricGrid(
+                            topLeft = "Urea (46% N)" to "${"%.1f".format(plan.ureaKg)} kg",
+                            topRight = "SP-36 (P)" to "${"%.1f".format(plan.sp36Kg)} kg",
+                            bottomLeft = "KCl (60% K)" to "${"%.1f".format(plan.kclKg)} kg",
+                            bottomRight = (if (lang == AppLanguage.INDONESIAN) "Kompos Organik" else "Organic Compost") to "${"%.0f".format(plan.compostKg)} kg"
+                        )
+                    }
+                }
+            }
+
+            1 -> {
+                item(key = "input_ph") {
+                    IosGroupedSection(header = "pH Parameters") {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.currentPhLabel, style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                                Text("pH ${"%.1f".format(currentPh)}", style = MaterialTheme.typography.titleMedium, color = ios.label)
                             }
+                            IosSlider(value = currentPh, valueRange = 3.5f..8.8f, onValueChange = { currentPh = it })
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.targetPhLabel, style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                                Text("pH ${"%.1f".format(targetPh)}", style = MaterialTheme.typography.titleMedium, color = ios.accent)
+                            }
+                            IosSlider(value = targetPh, valueRange = 5.0f..7.5f, onValueChange = { targetPh = it })
                         }
                     }
                 }
-
-                1 -> {
-                    // pH Lime / Sulfur Calculator
-                    item {
-                        SoilItCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(strings.currentPhLabel, style = MaterialTheme.typography.labelLarge)
-                                    Text("pH ${"%.1f".format(currentPh)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                                Slider(value = currentPh, onValueChange = { currentPh = it }, valueRange = 3.5f..8.8f)
-
-                                Spacer(Modifier.height(6.dp))
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(strings.targetPhLabel, style = MaterialTheme.typography.labelLarge)
-                                    Text("pH ${"%.1f".format(targetPh)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
-                                }
-                                Slider(value = targetPh, onValueChange = { targetPh = it }, valueRange = 5.0f..7.5f)
-                            }
-                        }
-                    }
-                    val phPlan = AgronomicCalculator.calculatePhAmendment(soil, currentPh, targetPh, areaM2.toDouble())
-                    item {
-                        SoilItCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            containerColor = when (phPlan.actionType) {
-                                PhActionType.OPTIMAL_NO_CHANGE -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                PhActionType.RAISE_WITH_DOLOMITE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                                PhActionType.LOWER_WITH_SULFUR -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
-                            }
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = phPlan.materialName.get(lang),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Total Kebutuhan" else "Total Required",
-                                        "${"%.1f".format(phPlan.totalKg)} kg",
-                                        Modifier.weight(1f)
-                                    )
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Dosis per m²" else "Rate per m²",
-                                        "${"%.2f".format(phPlan.kgPerSquareMeter)} kg/m²",
-                                        Modifier.weight(1f)
-                                    )
-                                }
-                                Text(phPlan.advice.get(lang), style = MaterialTheme.typography.bodySmall)
-                            }
+                val phPlan = AgronomicCalculator.calculatePhAmendment(soil, currentPh, targetPh, areaM2.toDouble())
+                item(key = "res_ph") {
+                    IosGroupedSection(
+                        header = phPlan.materialName.get(lang),
+                        footer = phPlan.advice.get(lang)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            MetricCell(
+                                label = if (lang == AppLanguage.INDONESIAN) "Total Kebutuhan" else "Total Required",
+                                value = "${"%.1f".format(phPlan.totalKg)} kg",
+                                modifier = Modifier.weight(1f)
+                            )
+                            VerticalDivider(modifier = Modifier.height(54.dp), thickness = 0.5.dp, color = ios.hairline)
+                            MetricCell(
+                                label = if (lang == AppLanguage.INDONESIAN) "Dosis / m²" else "Rate / m²",
+                                value = "${"%.2f".format(phPlan.kgPerSquareMeter)} kg",
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
+            }
 
-                2 -> {
-                    // Irrigation & Water Need Calculator
-                    item {
-                        SoilItCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                OutlinedButton(
-                                    onClick = {
+            2 -> {
+                item(key = "input_irr") {
+                    IosGroupedSection(header = if (lang == AppLanguage.INDONESIAN) "Kondisi Lahan" else "Field Conditions") {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ios.accentSoft)
+                                    .clickable {
                                         moisturePct = latestIot.moisturePercent
                                         tempC = latestIot.temperatureCelsius
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Rounded.Sensors, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("${strings.useLatestIotBtn} (${"%.1f".format(latestIot.temperatureCelsius)}°C • ${latestIot.moisturePercent.toInt()}%)")
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(strings.moistureInputLabel, style = MaterialTheme.typography.labelLarge)
-                                    Text("${moisturePct.roundToInt()}%", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MoistureTertiary)
-                                }
-                                Slider(value = moisturePct, onValueChange = { moisturePct = it }, valueRange = 5f..95f)
-
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(strings.temperatureInputLabel, style = MaterialTheme.typography.labelLarge)
-                                    Text("${"%.1f".format(tempC)}°C", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = Color(0xFFD96B27))
-                                }
-                                Slider(value = tempC, onValueChange = { tempC = it }, valueRange = 10f..42f)
-                            }
-                        }
-                    }
-                    val irr = AgronomicCalculator.calculateIrrigation(soil, crop, moisturePct, tempC, areaM2.toDouble())
-                    item {
-                        SoilItCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = if (lang == AppLanguage.INDONESIAN) "Kebutuhan Irigasi Presisi" else "Precision Irrigation Plan",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                    ConditionStatusBadge(status = irr.urgency)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Air / Hari" else "Daily Water",
-                                        "${"%.0f".format(irr.dailyLitersTotal)} L",
-                                        Modifier.weight(1f)
-                                    )
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Interval Siram" else "Interval",
-                                        "${irr.intervalDays} ${if (lang == AppLanguage.INDONESIAN) "hari" else "day(s)"}",
-                                        Modifier.weight(1f)
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CalcMetricBox(
-                                        "ETc / Day",
-                                        "${"%.1f".format(irr.dailyMm)} mm",
-                                        Modifier.weight(1f)
-                                    )
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Volume / Siram" else "Per Event",
-                                        "${"%.0f".format(irr.litersPerEvent)} L",
-                                        Modifier.weight(1f)
-                                    )
-                                }
-                                Text(irr.advice.get(lang), style = MaterialTheme.typography.bodySmall)
+                                Icon(IosIcons.Sensor, contentDescription = null, tint = ios.accent, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = "${strings.useLatestIotBtn} (${"%.1f".format(latestIot.temperatureCelsius)}°C • ${latestIot.moisturePercent.toInt()}%)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ios.accent
+                                )
                             }
+                            Spacer(Modifier.height(14.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.moistureInputLabel, style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                                Text("${moisturePct.roundToInt()}%", style = MaterialTheme.typography.titleMedium, color = IosSystemBlue)
+                            }
+                            IosSlider(value = moisturePct, valueRange = 5f..95f, onValueChange = { moisturePct = it }, activeColor = IosSystemBlue)
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.temperatureInputLabel, style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                                Text("${"%.1f".format(tempC)}°C", style = MaterialTheme.typography.titleMedium, color = IosSystemOrange)
+                            }
+                            IosSlider(value = tempC, valueRange = 10f..42f, onValueChange = { tempC = it }, activeColor = IosSystemOrange)
                         }
                     }
                 }
+                val irr = AgronomicCalculator.calculateIrrigation(soil, crop, moisturePct, tempC, areaM2.toDouble())
+                item(key = "res_irr") {
+                    IosGroupedSection(
+                        header = if (lang == AppLanguage.INDONESIAN) "Kebutuhan Irigasi Presisi" else "Irrigation Schedule",
+                        footer = irr.advice.get(lang)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(strings.conditionLabel, style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                            ConditionStatusPill(status = irr.urgency)
+                        }
+                        IosHairline()
+                        TwoColumnMetricGrid(
+                            topLeft = (if (lang == AppLanguage.INDONESIAN) "Air / Hari" else "Daily Water") to "${"%.0f".format(irr.dailyLitersTotal)} L",
+                            topRight = (if (lang == AppLanguage.INDONESIAN) "Interval" else "Interval") to "${irr.intervalDays} ${if (lang == AppLanguage.INDONESIAN) "hari" else "day(s)"}",
+                            bottomLeft = "ETc / Day" to "${"%.1f".format(irr.dailyMm)} mm",
+                            bottomRight = (if (lang == AppLanguage.INDONESIAN) "Per Siram" else "Per Event") to "${"%.0f".format(irr.litersPerEvent)} L"
+                        )
+                    }
+                }
+            }
 
-                else -> {
-                    // Spacing & Yield Estimator
-                    item {
-                        SoilItCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(strings.rowSpacingLabel, style = MaterialTheme.typography.labelLarge)
-                                    Text("$rowSpacingCm cm", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                                Slider(
-                                    value = rowSpacingCm.toFloat(),
-                                    onValueChange = { rowSpacingCm = it.roundToInt() },
-                                    valueRange = 15f..300f
-                                )
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(strings.plantSpacingLabel, style = MaterialTheme.typography.labelLarge)
-                                    Text("$plantSpacingCm cm", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                                Slider(
-                                    value = plantSpacingCm.toFloat(),
-                                    onValueChange = { plantSpacingCm = it.roundToInt() },
-                                    valueRange = 15f..300f
-                                )
+            else -> {
+                item(key = "input_spacing") {
+                    IosGroupedSection(header = if (lang == AppLanguage.INDONESIAN) "Jarak Tanam" else "Planting Geometry") {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.rowSpacingLabel, style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                                Text("$rowSpacingCm cm", style = MaterialTheme.typography.titleMedium, color = ios.label)
                             }
+                            IosSlider(value = rowSpacingCm.toFloat(), valueRange = 15f..300f, onValueChange = { rowSpacingCm = it.roundToInt() })
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.plantSpacingLabel, style = MaterialTheme.typography.bodyMedium, color = ios.secondaryLabel)
+                                Text("$plantSpacingCm cm", style = MaterialTheme.typography.titleMedium, color = ios.label)
+                            }
+                            IosSlider(value = plantSpacingCm.toFloat(), valueRange = 15f..300f, onValueChange = { plantSpacingCm = it.roundToInt() })
                         }
                     }
-                    val plantPlan = AgronomicCalculator.calculatePlanting(crop, areaM2.toDouble(), rowSpacingCm, plantSpacingCm)
-                    item {
-                        SoilItCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = if (lang == AppLanguage.INDONESIAN) "Estimasi Populasi & Panen" else "Population & Yield Estimate",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Populasi Tanaman" else "Total Plants",
-                                        "${plantPlan.totalPlants}",
-                                        Modifier.weight(1f)
-                                    )
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Bibit (+10% Sulam)" else "Seedlings (+10%)",
-                                        "${plantPlan.seedlingsWithBuffer}",
-                                        Modifier.weight(1f)
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Kepadatan / Ha" else "Density / Ha",
-                                        "${plantPlan.plantsPerHectare}",
-                                        Modifier.weight(1f)
-                                    )
-                                    CalcMetricBox(
-                                        if (lang == AppLanguage.INDONESIAN) "Potensi Panen" else "Est. Yield",
-                                        "${"%.0f".format(plantPlan.estimatedYieldKg)} kg",
-                                        Modifier.weight(1f),
-                                        accent = StatusGood
-                                    )
-                                }
-                            }
-                        }
+                }
+                val plantPlan = AgronomicCalculator.calculatePlanting(crop, areaM2.toDouble(), rowSpacingCm, plantSpacingCm)
+                item(key = "res_spacing") {
+                    IosGroupedSection(header = if (lang == AppLanguage.INDONESIAN) "Estimasi Populasi & Panen" else "Population & Yield") {
+                        TwoColumnMetricGrid(
+                            topLeft = (if (lang == AppLanguage.INDONESIAN) "Populasi" else "Plants") to "${plantPlan.totalPlants}",
+                            topRight = (if (lang == AppLanguage.INDONESIAN) "Bibit (+10%)" else "Seedlings (+10%)") to "${plantPlan.seedlingsWithBuffer}",
+                            bottomLeft = (if (lang == AppLanguage.INDONESIAN) "Kepadatan / Ha" else "Density / Ha") to "${plantPlan.plantsPerHectare}",
+                            bottomRight = (if (lang == AppLanguage.INDONESIAN) "Est. Panen" else "Est. Yield") to "${"%.0f".format(plantPlan.estimatedYieldKg)} kg"
+                        )
                     }
                 }
             }
@@ -467,29 +386,43 @@ fun CalculatorScreen(
 }
 
 @Composable
-private fun CalcMetricBox(
+private fun TwoColumnMetricGrid(
+    topLeft: Pair<String, String>,
+    topRight: Pair<String, String>,
+    bottomLeft: Pair<String, String>,
+    bottomRight: Pair<String, String>
+) {
+    val ios = LocalIosColors.current
+    Column {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            MetricCell(topLeft.first, topLeft.second, Modifier.weight(1f))
+            VerticalDivider(modifier = Modifier.height(54.dp), thickness = 0.5.dp, color = ios.hairline)
+            MetricCell(topRight.first, topRight.second, Modifier.weight(1f))
+        }
+        IosHairline(startInset = 0.dp)
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            MetricCell(bottomLeft.first, bottomLeft.second, Modifier.weight(1f))
+            VerticalDivider(modifier = Modifier.height(54.dp), thickness = 0.5.dp, color = ios.hairline)
+            MetricCell(bottomRight.first, bottomRight.second, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun MetricCell(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
-    accent: Color = MaterialTheme.colorScheme.primary
+    valueColor: Color = LocalIosColors.current.accent
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                color = accent
-            )
-        }
+    val ios = LocalIosColors.current
+    Column(modifier = modifier.padding(16.dp)) {
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = ios.secondaryLabel)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            color = valueColor
+        )
     }
 }
