@@ -1,0 +1,14 @@
+{
+  "version": "1.1.0",
+  "versionCode": 110,
+  "modelName": "SoilIt MobileNetV2",
+  "architecture": "MobileNetV2 FP32",
+  "inputSize": 224,
+  "accuracy": "93.2%",
+  "releaseNotes": "Improved accuracy on Volcanic, Peat, and Laterite soil samples under variable outdoor lighting.",
+  "modelUrl": "https://raw.githubusercontent.com/SoilIt/Machine-Learning-Application/main/TF%20Lite/model_update.tflite",
+  "labelsUrl": "https://raw.githubusercontent.com/SoilIt/Machine-Learning-Application/main/TF%20Lite/labels.txt",
+  "sha256": "f85dbb53e8c770ba260d686a1ee3aac333da1ddb445b07c9f6b36cc97156ad85",
+  "sizeBytes": 9520312,
+  "publishedAt": "2026-12-11"
+}
