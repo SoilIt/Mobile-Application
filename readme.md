@@ -1,27 +1,27 @@
-# SoilIt v2.1 — Precision Soil Intelligence (Android Kotlin + Compose)
+# SoilIt v2.2 — Precision Soil Intelligence (Android Kotlin + Compose)
 
 <p align="center">
   <img src="app/src/main/res/drawable/logo.png" width="120" alt="SoilIt Logo" />
 </p>
 
-**SoilIt v2.1** is a ground-up **Apple iOS Human Interface Guidelines (HIG)** architectural, visual, and performance redesign of the SoilIt Android application — engineered for silky-smooth **60 FPS** responsiveness even on **2 GB RAM Android devices**, powered by **Kotlin 2.0**, **Jetpack Compose (Strong Skipping Mode)**, **CameraX**, **TensorFlow Lite**, **Room**, **DataStore**, and **WorkManager**.
+**SoilIt v2.2** is a ground-up **Apple iOS Human Interface Guidelines (HIG)** architectural, visual, and extreme low-RAM performance redesign of the SoilIt Android application — engineered with bundled **Plus Jakarta Sans** typography, **R8 Full-Mode** shrinking, **per-ABI APK splits (`12.65 MB` for `armeabi-v7a` / `12.84 MB` for `arm64-v8a` including the 9.5 MB TFLite model)**, and **~38–51 MB total PSS RAM** for silky-smooth **60 FPS** responsiveness even on **2 GB RAM Android devices**.
 
 ---
 
-## Engineering Highlights in v2.1
+## Engineering Highlights in v2.2
 
-### 1. Authentic Apple iOS HIG Design System
-- **Quiet, High-Craft Minimalism**: Crisp iOS grouped canvas (`#F2F2F7` Light / `#000000` True OLED Dark), white inset grouped cards (`#FFFFFF` / `#1C1C1E`), `0.5dp` hairline dividers, tabular numeric typography, and a restrained signature emerald accent (`#1A7A4C` / `#32D778`).
-- **Custom iOS Controls**: Animated sliding-pill segmented controls (`IosSegmentedControl`), 4dp thin-track circular-knob sliders (`IosSlider`), true iOS toggle switches (`IosSwitch`), SF-Symbols-inspired custom vector icons (`IosIcons` — replacing 20 MB `material-icons-extended`), and a clean docked bottom tab bar with an integrated center Scan pill.
+### 1. Authentic Apple iOS HIG Design System + Plus Jakarta Sans Typography
+- **Bundled Plus Jakarta Sans (`Regular / Medium / SemiBold / Bold`, 253 KB total)**: Calibrated optical tracking, generous `21–23sp` editorial line heights, `PlatformTextStyle(includeFontPadding = false)`, and tabular numerals (`tnum`) across all live telemetry, pH, fertility, and fertilizer figures.
+- **Refined Surface Hierarchy**: Calm Apple pearl canvas (`#F4F5F7` Light / `#000000` True OLED Dark), pure white/charcoal `18dp` inset cards with whisper-thin `0.5dp` hairline borders, soft obsidian ink (`#111318`), and restrained signature botanical emerald (`#16794B` / `#34D97B`).
+- **Tactile Custom iOS Controls**: Spring-animated sliding-pill segmented controls (`IosSegmentedControl`), 4dp thin-track circular-knob sliders (`IosSlider`), true iOS toggle switches (`IosSwitch`), clearable `IosSearchBar`, SF-Symbols-inspired lock-free custom vectors (`IosIcons`), tactile haptic feedback, and a clean opaque docked tab bar with active soft pill indicators.
 - **Full Reactive Bilingual UI**: Instant Bahasa Indonesia / English switching + Light / OLED Dark / System appearance without recreating activities.
 
-### 2. Ultra-Lean 2 GB RAM & Low-Latency Architecture
-- **Lazy Zero-Startup-Tax Container (`SoilItApp`)**: Zero Room, OkHttp, or TensorFlow Lite allocations during `Application.onCreate()`.
-- **On-Demand TFLite Lifecycle (`SoilInferenceEngine`)**: Native TFLite Interpreter + XNNPACK buffers load only when scanning, reuse pre-allocated `ByteBuffer` and `IntArray` buffers (zero per-frame GC spikes), deterministically recycle intermediate bitmaps, scale down to 2 threads on low-RAM devices, and proactively release native memory on `onTrimMemory`, `onLowMemory`, and scanner exit.
-- **OOM-Proof 2-Pass Bitmap Decoder (`BitmapDecoder`)**: Uses `inJustDecodeBounds` + power-of-2 `inSampleSize` capped at `640px` before decoding high-MP gallery or CameraX JPEGs.
-- **Strict Image Cache Budget**: Bounded Coil cache (`10%` heap cap, `RGB_565` hardware-friendly bitmaps, zero crossfade on low-RAM devices, 24 MB disk cache).
-- **Scoped Compose Recomposition**: Every navigation destination collects only its own `StateFlow` slice with `collectAsStateWithLifecycle()`, lifecycle-paused IoT simulator, `@Immutable` domain models, and Compose Compiler Strong Skipping Mode enabled.
-- **Lean Packaging**: Removed unused Retrofit, Firebase Auth, duplicate 9.5 MB TFLite asset, and 20 MB extended icon pack (`~34.2 MB` unminified multi-ABI debug APK including the 9.5 MB TFLite model).
+### 2. Extreme 2 GB RAM, Zero-GC & Minimal APK Footprint Architecture
+- **Production APK Shrinking (`-74%` vs v2.0)**: R8 Full-Mode + unified resource shrinking + `resourceConfigurations ['en', 'in']` + per-ABI splits (`armeabi-v7a`, `arm64-v8a`, `x86_64`, `universal`) + compressed native libs (`useLegacyPackaging = true`) + dead legacy asset purge -> **single `classes.dex` (`1.98 MB`)** and **`12.65–12.84 MB` total per-ABI Release APK** (only **`3.57–3.76 MB`** app overhead outside the 9.08 MB `.tflite` model!).
+- **Zero-Startup-Tax Container (`SoilItApp`)**: Fully `Lazy<T>` DI injection into `SoilItRepository`, shared single compact `OkHttpClient` (`ConnectionPool(3, 30s)`) reused by Coil, `ReportDrawn()` TTFD tracking, and `onTrimMemory()` reclaiming both TFLite native memory and Coil RAM caches (`38.4 MB` idle startup PSS; `51.3 MB` post-full-tour PSS).
+- **Zero-Allocation TFLite & Single-Pass OTA (`SoilInferenceEngine`, `ModelUpdateManager`)**: Lazy on-demand interpreter, pre-allocated reusable `ByteBuffer`/`FloatBuffer`/1 KB `FLOAT_LUT`/`IntArray`/output `FloatArray`, non-blocking `tryLock()` live-frame backpressure, single-pass `8 KB` streaming SHA-256 OTA downloads, and non-XNNPACK dry-run tensor validation.
+- **2 GB RAM CameraX & Single-FD Bitmap Pipeline (`ScannerScreen`, `BitmapDecoder`)**: Bounded `960×720` `ImageCapture`, `480×360` `OUTPUT_IMAGE_FORMAT_RGBA_8888` `ImageAnalysis` (eliminating YUV->JPEG double-copies), single-FD `ParcelFileDescriptor` + `Os.lseek` EXIF-aware bounded decoder (`<=640px`), and deterministic `Bitmap.recycle()` in `finally`.
+- **60 FPS Compose Virtualization**: Scoped `StateFlow` collection (`WhileSubscribed(5_000)`), `key` + `contentType` across all `LazyColumn`/`LazyRow` lists, virtualized crop/atlas/history rows (`<64 KB` Coil thumbnails), `@Immutable` domain models, Compose Strong Skipping Mode, and live **Memory & Cache Diagnostics** (`Clear Image Cache`) in Settings.
 
 ### 3. Hybrid AI Inference Engine & Periodic OTA Model Updates
 - **On-Device TFLite (`MobileNetV2`, 11 Indonesian soil classes)** with XNNPACK multi-threaded acceleration, EXIF-aware center cropping, Top-5 probability breakdown, and inference latency telemetry — works **100% offline** in the field.

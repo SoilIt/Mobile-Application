@@ -26,6 +26,7 @@ import com.github.user.soilitouraplication.util.BitmapDecoder
 import com.github.user.soilitouraplication.util.PdfReportGenerator
 import com.github.user.soilitouraplication.util.SampleSoilGenerator
 import com.github.user.soilitouraplication.util.SoilDemoSample
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -37,6 +38,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 /**
@@ -50,7 +53,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
 
     private val app = application as SoilItApp
     private val container = app.container
-    private val repo by lazy(LazyThreadSafetyMode.NONE) { container.repository }
+    private val repo by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { container.repository }
 
     val isLowRamDevice: Boolean get() = container.isLowRamDevice
 
@@ -109,17 +112,36 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
     private val _iotPolling = MutableStateFlow(false)
     val iotPolling: StateFlow<Boolean> = _iotPolling.asStateFlow()
 
+    private companion object {
+        const val MAX_IOT_HISTORY_POINTS = 24
+    }
+
     private var simJob: Job? = null
+    private var liveFrameJob: Job? = null
+    private val isLiveFrameRunning = AtomicBoolean(false)
     private var simTargetTemp = 25.4f
     private var simTargetMoisture = 48.0f
     private var iotScreenActive = false
 
     init {
-        // Defer optional remote campaign fetch until well after first frame settles
-        viewModelScope.launch {
+        // Defer optional remote campaign fetch on Dispatchers.IO so cold start
+        // first frame retains 100% main-thread priority.
+        viewModelScope.launch(Dispatchers.IO) {
             delay(1_500L)
-            runCatching { _campaigns.value = repo.loadCampaigns() }
+            val loaded = runCatching { repo.loadCampaigns() }.getOrNull()
+            if (!loaded.isNullOrEmpty() && loaded != _campaigns.value) {
+                _campaigns.value = loaded
+            }
         }
+    }
+
+    override fun onCleared() {
+        simJob?.cancel()
+        simJob = null
+        liveFrameJob?.cancel()
+        liveFrameJob = null
+        _livePrediction.value = null
+        super.onCleared()
     }
 
     fun parsePredictions(json: String): List<SoilPrediction> = repo.parsePredictions(json)
@@ -151,9 +173,11 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onScannerClosed() {
+        liveFrameJob?.cancel()
+        liveFrameJob = null
         _livePrediction.value = null
         if (isLowRamDevice && container.engineAccessed) {
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 runCatching { container.inferenceEngine.releaseMemory() }
             }
         }
@@ -195,9 +219,10 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         onCompleted: (ScanRecord) -> Unit
     ) {
         if (_isAnalyzing.value) {
-            if (recycleAfter) bitmap.recycle()
+            if (recycleAfter && !bitmap.isRecycled) bitmap.recycle()
             return
         }
+        liveFrameJob?.cancel()
         viewModelScope.launch {
             _isAnalyzing.value = true
             try {
@@ -207,6 +232,8 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 _calculatorSoilKey.value = record.soilKey
                 onCompleted(record)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 showToast("Analysis error: ${e.message ?: "Unknown error"}")
             } finally {
@@ -221,6 +248,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         onCompleted: (ScanRecord) -> Unit
     ) {
         if (_isAnalyzing.value) return
+        liveFrameJob?.cancel()
         viewModelScope.launch {
             _isAnalyzing.value = true
             var decoded: Bitmap? = null
@@ -234,6 +262,8 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 _calculatorSoilKey.value = record.soilKey
                 onCompleted(record)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 showToast("Gallery scan error: ${e.message ?: "Unknown error"}")
             } finally {
@@ -248,6 +278,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
         onCompleted: (ScanRecord) -> Unit
     ) {
         if (_isAnalyzing.value) return
+        liveFrameJob?.cancel()
         viewModelScope.launch {
             _isAnalyzing.value = true
             var bmp: Bitmap? = null
@@ -261,6 +292,8 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 _calculatorSoilKey.value = record.soilKey
                 onCompleted(record)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 showToast("Sample error: ${e.message ?: "Unknown error"}")
             } finally {
@@ -271,13 +304,23 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun runLivePreviewFrame(bitmap: Bitmap) {
-        viewModelScope.launch {
+        if (_isAnalyzing.value || !isLiveFrameRunning.compareAndSet(false, true)) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
+        liveFrameJob = viewModelScope.launch {
             try {
-                _livePrediction.value = repo.inferenceEngine.classifyLiveFrame(bitmap)
+                val prediction = repo.inferenceEngine.classifyLiveFrame(bitmap)
+                if (isActive) {
+                    _livePrediction.value = prediction
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Ignore transient live frame failure
             } finally {
                 if (!bitmap.isRecycled) bitmap.recycle()
+                isLiveFrameRunning.set(false)
             }
         }
     }
@@ -432,6 +475,7 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
             startSimulatorStream()
         } else {
             simJob?.cancel()
+            simJob = null
             if (mode == IotSourceMode.LIVE_HTTP) pollLiveIotNow()
         }
     }
@@ -471,25 +515,31 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun pollLiveIotNow() {
+        if (_iotPolling.value) return
         viewModelScope.launch {
             _iotPolling.value = true
-            val url = settings.value.iotSensorUrl
-            val res = repo.networkClient.pollIotSensor(url)
-            res.fold(
-                onSuccess = { reading ->
-                    pushIotReading(reading)
-                    showToast("${"%.1f".format(reading.temperatureCelsius)}°C • ${reading.moisturePercent.toInt()}%")
-                },
-                onFailure = { err ->
-                    showToast(
-                        if (settings.value.language == AppLanguage.INDONESIAN)
-                            "Sensor tidak terjangkau (${err.message?.take(36)})"
-                        else
-                            "Sensor unreachable (${err.message?.take(36)})"
-                    )
-                }
-            )
-            _iotPolling.value = false
+            try {
+                val url = settings.value.iotSensorUrl
+                val res = repo.networkClient.pollIotSensor(url)
+                res.fold(
+                    onSuccess = { reading ->
+                        pushIotReading(reading)
+                        showToast(
+                            "${String.format(Locale.US, "%.1f", reading.temperatureCelsius)}°C • ${reading.moisturePercent.toInt()}%"
+                        )
+                    },
+                    onFailure = { err ->
+                        showToast(
+                            if (settings.value.language == AppLanguage.INDONESIAN)
+                                "Sensor tidak terjangkau (${err.message?.take(36)})"
+                            else
+                                "Sensor unreachable (${err.message?.take(36)})"
+                        )
+                    }
+                )
+            } finally {
+                _iotPolling.value = false
+            }
         }
     }
 
@@ -515,14 +565,22 @@ class SoilItViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun pushIotReading(reading: IotReading) {
         _iotReading.value = reading
-        _iotHistory.value = (_iotHistory.value + reading).takeLast(18)
+        val current = _iotHistory.value
+        val keepCount = current.size.coerceAtMost(MAX_IOT_HISTORY_POINTS - 1)
+        val startIdx = current.size - keepCount
+        val next = ArrayList<IotReading>(keepCount + 1)
+        for (i in startIdx until current.size) {
+            next.add(current[i])
+        }
+        next.add(reading)
+        _iotHistory.value = next
     }
 
     private fun buildInitialTelemetrySeries(): List<IotReading> {
         val now = System.currentTimeMillis()
-        val temps = listOf(24.2f, 24.5f, 24.9f, 25.1f, 25.6f, 25.8f, 25.5f, 25.4f)
-        val moists = listOf(51f, 50f, 49.5f, 49f, 48.5f, 47.8f, 48.2f, 48f)
-        return temps.indices.map { i ->
+        val temps = floatArrayOf(24.2f, 24.5f, 24.9f, 25.1f, 25.6f, 25.8f, 25.5f, 25.4f)
+        val moists = floatArrayOf(51f, 50f, 49.5f, 49f, 48.5f, 47.8f, 48.2f, 48f)
+        return List(temps.size) { i ->
             IotReading(
                 temperatureCelsius = temps[i],
                 moisturePercent = moists[i],

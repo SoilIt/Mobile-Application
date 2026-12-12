@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,12 +16,28 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,13 +61,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,12 +77,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.user.soilitouraplication.data.catalog.SoilCatalog
 import com.github.user.soilitouraplication.data.model.AppSettings
@@ -76,13 +101,45 @@ import com.github.user.soilitouraplication.util.LocalLanguage
 import com.github.user.soilitouraplication.util.LocalStrings
 import com.github.user.soilitouraplication.util.SampleSoilGenerator
 import com.github.user.soilitouraplication.util.SoilDemoSample
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+// Hoisted HUD chrome tokens (zero per-recomposition Brush/Color/Shape allocations)
+private const val LIVE_FRAME_INTERVAL_MS = 900L
+private const val SAMPLE_CHIP_CONTENT_TYPE = "soil_sample_chip"
+
+private val CameraCapsuleBg = Color.Black.copy(alpha = 0.58f)
+private val CameraCapsuleBorder = Color.White.copy(alpha = 0.18f)
+private val CameraLiveCapsuleBorder = IosEmeraldDark.copy(alpha = 0.48f)
+private val CameraSwatchRing = Color.White.copy(alpha = 0.24f)
+private val CameraProgressCapsuleBg = Color.Black.copy(alpha = 0.72f)
+private val CameraProgressTrack = Color.White.copy(alpha = 0.14f)
+private val CameraShutterTrack = Color.White.copy(alpha = 0.22f)
+private val CameraOverlayScrim = Color.Black.copy(alpha = 0.46f)
+private val CameraFlashYellow = Color(0xFFFFD60A)
+private val CameraLabelSecondary = Color(0xFFD1D1D6)
+private val CameraShutterBusyFill = Color(0xFF7C7C80)
+private val ViewfinderCornerDefault = Color.White.copy(alpha = 0.90f)
+private val ViewfinderCornerShadow = Color.Black.copy(alpha = 0.34f)
+
+private val CameraTopScrim = Brush.verticalGradient(
+    listOf(Color(0xCC000000), Color(0x4D000000), Color.Transparent)
+)
+private val CameraBottomScrim = Brush.verticalGradient(
+    listOf(Color.Transparent, Color(0xBF000000), Color(0xEB000000), Color.Black)
+)
+private val CapsuleShape = RoundedCornerShape(50)
+private val ProgressCapsuleShape = RoundedCornerShape(24.dp)
+private val PermissionButtonShape = RoundedCornerShape(14.dp)
 
 /**
  * Apple iOS Camera / Live Text inspired Soil Scanner.
- * - Pure black precision chrome
- * - Bounded 640px JPEG decoding (zero OOM on 2 GB RAM devices)
- * - Releases live analyzer cleanly on dispose
+ * - Pure black precision chrome with frosted translucent glass HUD capsules
+ * - Bounded 960×720 ImageCapture & 480×360 RGBA_8888 ImageAnalysis (zero OOM on 2 GB RAM devices)
+ * - Deterministic CameraX unbindAll() + single-thread executor teardown on dispose
  */
 @Composable
 fun ScannerScreen(
@@ -99,8 +156,13 @@ fun ScannerScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
     val strings = LocalStrings.current
     val lang = LocalLanguage.current
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+
+    val currentOnCaptureBitmap by rememberUpdatedState(onCaptureBitmap)
+    val currentOnDisposeScanner by rememberUpdatedState(onDisposeScanner)
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -119,17 +181,43 @@ fun ScannerScreen(
 
     var flashEnabled by remember { mutableStateOf(false) }
     var liveAutoScan by remember { mutableStateOf(false) }
+    var isCapturing by remember { mutableStateOf(false) }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
+
+    val isBusy = isAnalyzing || isCapturing
+    val isScreenActive = remember { AtomicBoolean(true) }
+    val cameraProviderRef = remember { AtomicReference<ProcessCameraProvider?>(null) }
+
+    // Bounded 960×720 4:3 capture avoids 12MP–48MP Camera2 HAL buffers on 2 GB RAM devices
     val imageCapture = remember {
+        val captureSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    Size(960, 720),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
+            )
+            .build()
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setResolutionSelector(captureSelector)
+            .setJpegQuality(88)
             .build()
     }
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    val cameraExecutor = remember {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "SoilIt-CameraX").apply { isDaemon = true }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
-            onDisposeScanner()
+            isScreenActive.set(false)
+            runCatching { cameraProviderRef.getAndSet(null)?.unbindAll() }
+            cameraRef = null
+            currentOnDisposeScanner()
             cameraExecutor.shutdown()
         }
     }
@@ -142,17 +230,24 @@ fun ScannerScreen(
         if (hasCameraPermission) {
             IosCameraPreview(
                 liveAutoScan = liveAutoScan,
+                isBusy = isBusy,
                 imageCapture = imageCapture,
                 cameraExecutor = cameraExecutor,
+                mainExecutor = mainExecutor,
+                isScreenActive = isScreenActive,
+                cameraProviderRef = cameraProviderRef,
                 onCameraReady = { cam ->
                     cameraRef = cam
-                    cam.cameraControl.enableTorch(flashEnabled)
+                    if (cam != null && cam.cameraInfo.hasFlashUnit()) {
+                        cam.cameraControl.enableTorch(flashEnabled)
+                    }
                 },
                 onLiveFrame = onLiveFrame,
                 lifecycleOwner = lifecycleOwner
             )
             MinimalIosViewfinder(
                 hint = strings.scannerHint,
+                isLiveActive = liveAutoScan,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(bottom = 104.dp)
@@ -169,7 +264,8 @@ fun ScannerScreen(
                     modifier = Modifier
                         .size(64.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF1C1C1E)),
+                        .background(CameraCapsuleBg)
+                        .border(0.5.dp, CameraCapsuleBorder, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -195,8 +291,11 @@ fun ScannerScreen(
                 )
                 Spacer(Modifier.height(18.dp))
                 Button(
-                    onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    shape = PermissionButtonShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = IosEmeraldDark,
                         contentColor = Color.Black
@@ -207,11 +306,11 @@ fun ScannerScreen(
             }
         }
 
-        // Top Translucent iOS Controls
+        // Top Translucent iOS Camera HUD
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
+                .background(CameraTopScrim)
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
@@ -220,12 +319,17 @@ fun ScannerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Back frosted circular button
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(Color(0x731C1C1E))
-                        .clickable(onClick = onBack),
+                        .background(CameraCapsuleBg)
+                        .border(0.5.dp, CameraCapsuleBorder, CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBack()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -236,6 +340,7 @@ fun ScannerScreen(
                     )
                 }
 
+                // Inference Mode Frosted Glass Pill
                 val nextMode = when (settings.inferenceMode) {
                     InferenceMode.ON_DEVICE_TFLITE -> InferenceMode.HYBRID_AUTO
                     InferenceMode.HYBRID_AUTO -> InferenceMode.CLOUD_API
@@ -246,11 +351,20 @@ fun ScannerScreen(
                     InferenceMode.HYBRID_AUTO -> "Hybrid AI"
                     InferenceMode.CLOUD_API -> "Cloud API"
                 }
+                val versionTag = remember(settings.activeModel.version) {
+                    settings.activeModel.version.removeSuffix("-bundled")
+                }
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x991C1C1E))
-                        .clickable { onChangeInferenceMode(nextMode) }
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 10.dp)
+                        .clip(CapsuleShape)
+                        .background(CameraCapsuleBg)
+                        .border(0.5.dp, CameraCapsuleBorder, CapsuleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onChangeInferenceMode(nextMode)
+                        }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -262,20 +376,40 @@ fun ScannerScreen(
                     )
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        text = "$modeLabel • ${settings.activeModel.version.removeSuffix("-bundled")}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
+                        text = "$modeLabel • $versionTag",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
+                // Torch frosted circular button
+                val torchBg by animateColorAsState(
+                    targetValue = if (flashEnabled) CameraFlashYellow else CameraCapsuleBg,
+                    animationSpec = tween(160),
+                    label = "torchBg"
+                )
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(if (flashEnabled) Color(0xFFFFD60A) else Color(0x731C1C1E))
+                        .background(torchBg)
+                        .border(
+                            width = 0.5.dp,
+                            color = if (flashEnabled) Color.Transparent else CameraCapsuleBorder,
+                            shape = CircleShape
+                        )
                         .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             flashEnabled = !flashEnabled
-                            cameraRef?.cameraControl?.enableTorch(flashEnabled)
+                            val cam = cameraRef
+                            if (cam != null && cam.cameraInfo.hasFlashUnit()) {
+                                cam.cameraControl.enableTorch(flashEnabled)
+                            }
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -288,21 +422,55 @@ fun ScannerScreen(
                 }
             }
 
-            if (liveAutoScan && livePrediction != null) {
-                Spacer(Modifier.height(12.dp))
-                val p = SoilCatalog.findByKey(livePrediction.topPrediction.soilKey)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xCC1C1C1E))
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "${p.name.get(lang)}  ${(livePrediction.topPrediction.confidence * 100).toInt()}%  (${livePrediction.latencyMs}ms)",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = IosEmeraldDark
-                    )
+            // Live AI real-time prediction pill (smooth fade/scale, zero HUD jump)
+            AnimatedVisibility(
+                visible = liveAutoScan && livePrediction != null,
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.96f, animationSpec = tween(140)),
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 12.dp)
+            ) {
+                val prediction = livePrediction
+                if (prediction != null) {
+                    val profile = remember(prediction.topPrediction.soilKey) {
+                        SoilCatalog.findByKey(prediction.topPrediction.soilKey)
+                    }
+                    val confidencePct = (prediction.topPrediction.confidence * 100f).toInt().coerceIn(0, 100)
+                    Row(
+                        modifier = Modifier
+                            .clip(CapsuleShape)
+                            .background(CameraCapsuleBg)
+                            .border(0.5.dp, CameraLiveCapsuleBorder, CapsuleShape)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(profile.primarySwatchHex))
+                                .border(0.5.dp, CameraSwatchRing, CircleShape)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = profile.name.get(lang),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "$confidencePct% • ${prediction.latencyMs}ms",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = IosEmeraldDark,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -312,14 +480,17 @@ fun ScannerScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000), Color.Black)))
+                .background(CameraBottomScrim)
                 .navigationBarsPadding()
                 .padding(top = 14.dp, bottom = 18.dp)
         ) {
             Text(
                 text = strings.sampleDeckTitle.uppercase(),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = Color(0xFFAEAEB2),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.6.sp
+                ),
+                color = CameraLabelSecondary,
                 modifier = Modifier.padding(horizontal = 18.dp)
             )
             Spacer(Modifier.height(8.dp))
@@ -327,12 +498,20 @@ fun ScannerScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(SampleSoilGenerator.samples, key = { it.id }) { sample ->
+                items(
+                    items = SampleSoilGenerator.samples,
+                    key = { it.id },
+                    contentType = { SAMPLE_CHIP_CONTENT_TYPE }
+                ) { sample ->
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xCC1C1C1E))
-                            .clickable(enabled = !isAnalyzing) { onDemoSampleSelected(sample) }
+                            .clip(CapsuleShape)
+                            .background(CameraCapsuleBg)
+                            .border(0.5.dp, CameraCapsuleBorder, CapsuleShape)
+                            .clickable(enabled = !isBusy) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDemoSampleSelected(sample)
+                            }
                             .padding(start = 7.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -341,12 +520,14 @@ fun ScannerScreen(
                                 .size(20.dp)
                                 .clip(CircleShape)
                                 .background(Color(sample.baseColor))
+                                .border(0.5.dp, CameraSwatchRing, CircleShape)
                         )
                         Spacer(Modifier.width(7.dp))
                         Text(
                             text = sample.label.get(lang),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White,
+                            maxLines = 1
                         )
                     }
                 }
@@ -361,10 +542,11 @@ fun ScannerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Gallery
+                // Gallery Picker
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable(enabled = !isAnalyzing) {
+                    modifier = Modifier.clickable(enabled = !isBusy) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         photoPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
@@ -372,63 +554,97 @@ fun ScannerScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(46.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF1C1C1E)),
+                            .background(CameraCapsuleBg)
+                            .border(0.5.dp, CameraCapsuleBorder, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(IosIcons.Photo, contentDescription = strings.galleryButton, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(
+                            imageVector = IosIcons.Photo,
+                            contentDescription = strings.galleryButton,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(strings.galleryButton, style = MaterialTheme.typography.labelSmall, color = Color(0xFFAEAEB2))
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = strings.galleryButton,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CameraLabelSecondary
+                    )
                 }
 
-                // Authentic iOS Concentric Shutter Ring
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .border(3.dp, Color.White, CircleShape)
-                        .padding(5.dp)
-                        .clip(CircleShape)
-                        .background(if (isAnalyzing) Color(0xFF636366) else Color.White)
-                        .clickable(enabled = !isAnalyzing && hasCameraPermission) {
+                // Authentic iOS Concentric Animated Shutter Ring
+                IosShutterButton(
+                    enabled = !isBusy && hasCameraPermission,
+                    isBusy = isBusy,
+                    onShutterClick = {
+                        if (isBusy || !hasCameraPermission || cameraExecutor.isShutdown) return@IosShutterButton
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        isCapturing = true
+                        try {
                             imageCapture.takePicture(
                                 cameraExecutor,
                                 object : ImageCapture.OnImageCapturedCallback() {
                                     override fun onCaptureSuccess(image: ImageProxy) {
-                                        val bmp = imageProxyToBoundedBitmap(image)
-                                        image.close()
-                                        if (bmp != null) onCaptureBitmap(bmp)
+                                        val bmp = try {
+                                            imageProxyToBoundedBitmap(image)
+                                        } finally {
+                                            image.close()
+                                        }
+                                        if (!isScreenActive.get()) {
+                                            if (bmp != null && !bmp.isRecycled) bmp.recycle()
+                                            return
+                                        }
+                                        mainExecutor.execute {
+                                            isCapturing = false
+                                            if (bmp != null) {
+                                                if (isScreenActive.get()) {
+                                                    currentOnCaptureBitmap(bmp)
+                                                } else if (!bmp.isRecycled) {
+                                                    bmp.recycle()
+                                                }
+                                            }
+                                        }
                                     }
 
                                     override fun onError(exception: ImageCaptureException) {
-                                        exception.printStackTrace()
+                                        mainExecutor.execute {
+                                            isCapturing = false
+                                        }
                                     }
                                 }
                             )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isAnalyzing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.5.dp,
-                            color = Color.White
-                        )
+                        } catch (_: Throwable) {
+                            isCapturing = false
+                        }
                     }
-                }
+                )
 
                 // Live AI Toggle
+                val liveBg by animateColorAsState(
+                    targetValue = if (liveAutoScan) IosEmeraldDark else CameraCapsuleBg,
+                    animationSpec = tween(160),
+                    label = "liveAiBg"
+                )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable { liveAutoScan = !liveAutoScan }
+                    modifier = Modifier.clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        liveAutoScan = !liveAutoScan
+                    }
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(46.dp)
                             .clip(CircleShape)
-                            .background(if (liveAutoScan) IosEmeraldDark else Color(0xFF1C1C1E)),
+                            .background(liveBg)
+                            .border(
+                                width = 0.5.dp,
+                                color = if (liveAutoScan) Color.Transparent else CameraCapsuleBorder,
+                                shape = CircleShape
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -438,36 +654,128 @@ fun ScannerScreen(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text(
                         text = strings.liveAutoScan,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (liveAutoScan) IosEmeraldDark else Color(0xFFAEAEB2)
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (liveAutoScan) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (liveAutoScan) IosEmeraldDark else CameraLabelSecondary
                     )
                 }
             }
         }
 
-        if (isAnalyzing) {
+        // Refined Translucent Apple Progress Capsule Overlay (zero layout shift)
+        AnimatedVisibility(
+            visible = isAnalyzing,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            val scrimInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x88000000)),
+                    .background(CameraOverlayScrim)
+                    .clickable(interactionSource = scrimInteraction, indication = null) {},
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xEE1C1C1E)
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 32.dp)
+                        .clip(ProgressCapsuleShape)
+                        .background(CameraProgressCapsuleBg)
+                        .border(0.5.dp, CameraCapsuleBorder, ProgressCapsuleShape)
+                        .padding(horizontal = 26.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator(color = IosEmeraldDark, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
-                        Spacer(Modifier.height(12.dp))
-                        Text(strings.analyzingSoil, style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                    }
+                    CircularProgressIndicator(
+                        color = IosEmeraldDark,
+                        trackColor = CameraProgressTrack,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = strings.analyzingSoil,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IosShutterButton(
+    enabled: Boolean,
+    isBusy: Boolean,
+    onShutterClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val outerScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.96f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "shutterOuterScale"
+    )
+    val innerScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.84f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "shutterInnerScale"
+    )
+    val discColor by animateColorAsState(
+        targetValue = if (isBusy) CameraShutterBusyFill else Color.White,
+        animationSpec = tween(150),
+        label = "shutterDiscColor"
+    )
+
+    Box(
+        modifier = Modifier
+            .size(74.dp)
+            .graphicsLayer {
+                scaleX = outerScale
+                scaleY = outerScale
+            }
+            .clip(CircleShape)
+            .border(3.dp, Color.White, CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onShutterClick
+            )
+            .padding(5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = innerScale
+                    scaleY = innerScale
+                }
+                .clip(CircleShape)
+                .background(discColor),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isBusy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.5.dp,
+                    color = Color.White,
+                    trackColor = CameraShutterTrack
+                )
             }
         }
     }
@@ -476,50 +784,142 @@ fun ScannerScreen(
 @Composable
 private fun IosCameraPreview(
     liveAutoScan: Boolean,
+    isBusy: Boolean,
     imageCapture: ImageCapture,
-    cameraExecutor: java.util.concurrent.ExecutorService,
-    onCameraReady: (Camera) -> Unit,
+    cameraExecutor: ExecutorService,
+    mainExecutor: Executor,
+    isScreenActive: AtomicBoolean,
+    cameraProviderRef: AtomicReference<ProcessCameraProvider?>,
+    onCameraReady: (Camera?) -> Unit,
     onLiveFrame: (Bitmap) -> Unit,
-    lifecycleOwner: androidx.lifecycle.LifecycleOwner
+    lifecycleOwner: LifecycleOwner
 ) {
     val context = LocalContext.current
-    val previewView = remember { PreviewView(context) }
+    val currentOnCameraReady by rememberUpdatedState(onCameraReady)
+    val isBusyFlag = remember { AtomicBoolean(isBusy) }
+    val latestOnLiveFrame = remember { AtomicReference(onLiveFrame) }
+    SideEffect {
+        isBusyFlag.set(isBusy)
+        latestOnLiveFrame.set(onLiveFrame)
+    }
 
-    DisposableEffect(liveAutoScan) {
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+        }
+    }
+
+    val previewResolutionSelector = remember {
+        ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    Size(1280, 960),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
+            )
+            .build()
+    }
+
+    // Bounded 480×360 RGBA_8888 stream (~691 KB/frame) eliminates YUV->NV21->JPEG double-copy churn
+    val analysisResolutionSelector = remember {
+        ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    Size(480, 360),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
+            )
+            .build()
+    }
+
+    DisposableEffect(lifecycleOwner, liveAutoScan) {
+        val disposed = AtomicBoolean(false)
+        var activeAnalysis: ImageAnalysis? = null
         val future = ProcessCameraProvider.getInstance(context)
+
         future.addListener({
+            if (disposed.get() || !isScreenActive.get()) return@addListener
             runCatching {
                 val provider = future.get()
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
+                if (disposed.get() || !isScreenActive.get()) {
+                    provider.unbindAll()
+                    return@runCatching
                 }
+                cameraProviderRef.set(provider)
+
+                val selector = when {
+                    provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                    provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                    else -> return@runCatching
+                }
+
+                val preview = Preview.Builder()
+                    .setResolutionSelector(previewResolutionSelector)
+                    .build()
+                    .also { it.surfaceProvider = previewView.surfaceProvider }
+
                 provider.unbindAll()
-                val useCases = mutableListOf<androidx.camera.core.UseCase>(preview, imageCapture)
+                val useCases = mutableListOf<UseCase>(preview, imageCapture)
+
                 if (liveAutoScan) {
-                    var lastMs = 0L
+                    var lastAnalyzedMs = 0L
                     val analysis = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                        .setOutputImageRotationEnabled(true)
+                        .setResolutionSelector(analysisResolutionSelector)
                         .build()
+
                     analysis.setAnalyzer(cameraExecutor) { proxy ->
-                        val now = System.currentTimeMillis()
-                        if (now - lastMs >= 900L) {
-                            lastMs = now
-                            runCatching { onLiveFrame(proxy.toBitmap()) }
+                        try {
+                            if (disposed.get() || isBusyFlag.get() || !isScreenActive.get()) {
+                                return@setAnalyzer
+                            }
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastAnalyzedMs < LIVE_FRAME_INTERVAL_MS) {
+                                return@setAnalyzer
+                            }
+                            lastAnalyzedMs = now
+                            val frameBitmap = runCatching { proxy.toBitmap() }.getOrNull()
+                                ?: return@setAnalyzer
+                            try {
+                                latestOnLiveFrame.get().invoke(frameBitmap)
+                            } catch (_: Throwable) {
+                                if (!frameBitmap.isRecycled) frameBitmap.recycle()
+                            }
+                        } finally {
+                            proxy.close()
                         }
-                        proxy.close()
                     }
+                    activeAnalysis = analysis
                     useCases.add(analysis)
                 }
+
                 val cam = provider.bindToLifecycle(
                     lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    selector,
                     *useCases.toTypedArray()
                 )
-                onCameraReady(cam)
+                currentOnCameraReady(cam)
             }
-        }, ContextCompat.getMainExecutor(context))
-        onDispose {}
+        }, mainExecutor)
+
+        onDispose {
+            disposed.set(true)
+            activeAnalysis?.clearAnalyzer()
+            activeAnalysis = null
+            runCatching {
+                if (future.isDone && !future.isCancelled) {
+                    future.get().unbindAll()
+                } else {
+                    cameraProviderRef.get()?.unbindAll()
+                }
+            }
+            currentOnCameraReady(null)
+        }
     }
 
     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
@@ -528,38 +928,66 @@ private fun IosCameraPreview(
 @Composable
 private fun MinimalIosViewfinder(
     hint: String,
+    isLiveActive: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val cornerColor by animateColorAsState(
+        targetValue = if (isLiveActive) IosEmeraldDark else ViewfinderCornerDefault,
+        animationSpec = tween(220),
+        label = "reticleColor"
+    )
+
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(modifier = Modifier.size(228.dp)) {
             val len = 28.dp.toPx()
             val stroke = 2.5.dp.toPx()
-            val c = Color.White.copy(alpha = 0.88f)
+            val shadowStroke = 4.5.dp.toPx()
             val w = size.width
             val h = size.height
-            drawLine(c, Offset(0f, len), Offset(0f, 0f), stroke, StrokeCap.Round)
-            drawLine(c, Offset(0f, 0f), Offset(len, 0f), stroke, StrokeCap.Round)
-            drawLine(c, Offset(w - len, 0f), Offset(w, 0f), stroke, StrokeCap.Round)
-            drawLine(c, Offset(w, 0f), Offset(w, len), stroke, StrokeCap.Round)
-            drawLine(c, Offset(0f, h - len), Offset(0f, h), stroke, StrokeCap.Round)
-            drawLine(c, Offset(0f, h), Offset(len, h), stroke, StrokeCap.Round)
-            drawLine(c, Offset(w - len, h), Offset(w, h), stroke, StrokeCap.Round)
-            drawLine(c, Offset(w, h - len), Offset(w, h), stroke, StrokeCap.Round)
+
+            // Subtle contrast backing for crisp legibility over bright sand or limestone
+            drawLine(ViewfinderCornerShadow, Offset(0f, len), Offset(0f, 0f), shadowStroke, StrokeCap.Round)
+            drawLine(ViewfinderCornerShadow, Offset(0f, 0f), Offset(len, 0f), shadowStroke, StrokeCap.Round)
+            drawLine(ViewfinderCornerShadow, Offset(w - len, 0f), Offset(w, 0f), shadowStroke, StrokeCap.Round)
+            drawLine(ViewfinderCornerShadow, Offset(w, 0f), Offset(w, len), shadowStroke, StrokeCap.Round)
+            drawLine(ViewfinderCornerShadow, Offset(0f, h - len), Offset(0f, h), shadowStroke, StrokeCap.Round)
+            drawLine(ViewfinderCornerShadow, Offset(0f, h), Offset(len, h), shadowStroke, StrokeCap.Round)
+            drawLine(ViewfinderCornerShadow, Offset(w - len, h), Offset(w, h), shadowStroke, StrokeCap.Round)
+            drawLine(ViewfinderCornerShadow, Offset(w, h - len), Offset(w, h), shadowStroke, StrokeCap.Round)
+
+            // Crisp Apple Live Text precision corner brackets
+            drawLine(cornerColor, Offset(0f, len), Offset(0f, 0f), stroke, StrokeCap.Round)
+            drawLine(cornerColor, Offset(0f, 0f), Offset(len, 0f), stroke, StrokeCap.Round)
+            drawLine(cornerColor, Offset(w - len, 0f), Offset(w, 0f), stroke, StrokeCap.Round)
+            drawLine(cornerColor, Offset(w, 0f), Offset(w, len), stroke, StrokeCap.Round)
+            drawLine(cornerColor, Offset(0f, h - len), Offset(0f, h), stroke, StrokeCap.Round)
+            drawLine(cornerColor, Offset(0f, h), Offset(len, h), stroke, StrokeCap.Round)
+            drawLine(cornerColor, Offset(w - len, h), Offset(w, h), stroke, StrokeCap.Round)
+            drawLine(cornerColor, Offset(w, h - len), Offset(w, h), stroke, StrokeCap.Round)
         }
         Spacer(Modifier.height(14.dp))
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(Color(0x99000000))
-                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .padding(horizontal = 24.dp)
+                .clip(CapsuleShape)
+                .background(CameraCapsuleBg)
+                .border(0.5.dp, CameraCapsuleBorder, CapsuleShape)
+                .padding(horizontal = 14.dp, vertical = 7.dp)
         ) {
-            Text(hint, style = MaterialTheme.typography.labelSmall, color = Color.White)
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                maxLines = 2
+            )
         }
     }
 }
 
 private fun imageProxyToBoundedBitmap(image: ImageProxy): Bitmap? {
     val buffer = image.planes.firstOrNull()?.buffer ?: return null
+    buffer.rewind()
     val bytes = ByteArray(buffer.remaining())
     buffer.get(bytes)
     return BitmapDecoder.decodeBoundedFromJpegBytes(

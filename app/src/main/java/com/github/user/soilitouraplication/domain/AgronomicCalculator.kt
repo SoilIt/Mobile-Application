@@ -1,5 +1,6 @@
 package com.github.user.soilitouraplication.domain
 
+import androidx.compose.runtime.Immutable
 import com.github.user.soilitouraplication.data.model.BilingualText
 import com.github.user.soilitouraplication.data.model.NutrientRating
 import com.github.user.soilitouraplication.data.model.SoilConditionStatus
@@ -8,6 +9,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+@Immutable
 data class CropAgronomyPreset(
     val id: String,
     val name: BilingualText,
@@ -21,6 +23,7 @@ data class CropAgronomyPreset(
     val expectedYieldTonPerHa: Double
 )
 
+@Immutable
 data class FertilizerPlan(
     val ureaKg: Double,       // 46% N
     val sp36Kg: Double,       // 36% P2O5
@@ -31,6 +34,7 @@ data class FertilizerPlan(
     val topDress2NPercent: Int
 )
 
+@Immutable
 data class PhAmendmentPlan(
     val actionType: PhActionType,
     val materialName: BilingualText,
@@ -46,6 +50,7 @@ enum class PhActionType {
     OPTIMAL_NO_CHANGE
 }
 
+@Immutable
 data class IrrigationPlan(
     val dailyMm: Double,
     val dailyLitersTotal: Double,
@@ -55,6 +60,7 @@ data class IrrigationPlan(
     val advice: BilingualText
 )
 
+@Immutable
 data class PlantingPlan(
     val totalPlants: Int,
     val seedlingsWithBuffer: Int,
@@ -65,10 +71,42 @@ data class PlantingPlan(
 /**
  * Pure, deterministic precision-agronomy engines powering SoilIt's Calculator Suite
  * and IoT Soil Telemetry evaluator.
+ * All hot-path math uses strictly primitive Double/Float/Int operations with pre-hoisted
+ * immutable text descriptors for zero-jank 60 FPS slider interactions on 2 GB RAM devices.
  */
 object AgronomicCalculator {
 
     private fun t(id: String, en: String) = BilingualText(id, en)
+
+    // Pre-hoisted static descriptors avoid per-frame BilingualText allocations during slider drags
+    private val PH_OPTIMAL_MATERIAL = t("Tidak Perlu Amelioran", "No Amendment Needed")
+    private val PH_OPTIMAL_ADVICE = t(
+        "pH tanah Anda sudah sangat dekat dengan target ideal. Fokuskan pada pemberian kompos rutin untuk menjaga kestabilan pH.",
+        "Your soil pH is already within the ideal target range. Maintain pH stability with seasonal compost applications."
+    )
+    private val PH_DOLOMITE_MATERIAL = t("Kapur Dolomit (CaMg(CO₃)₂)", "Dolomite Lime (CaMg(CO₃)₂)")
+    private val PH_DOLOMITE_ADVICE = t(
+        "Tebarkan dolomit merata dan campurkan ke lapisan olah (15–20 cm) minimal 14 hari sebelum tanam agar reaksi penetralan optimal.",
+        "Broadcast dolomite evenly and incorporate into the top 15–20 cm at least 14 days prior to planting for full neutralization."
+    )
+    private val PH_SULFUR_MATERIAL = t("Belerang Unsur / Pupuk ZA", "Elemental Sulfur / Ammonium Sulfate")
+    private val PH_SULFUR_ADVICE = t(
+        "Aplikasikan belerang secara bertahap bersama bahan organik (kompos) 3–4 minggu sebelum tanam agar mikroba tanah mengoksidasi belerang dengan aman.",
+        "Incorporate elemental sulfur gradually alongside organic compost 3–4 weeks ahead of planting for safe microbial acidification."
+    )
+
+    private val IOT_ADVICE_GOOD = t(
+        "Kondisi mikroklimat tanah ideal (suhu 11–30°C & kelembaban 20–60%). Tanaman dapat menyerap hara secara optimal.",
+        "Root-zone microclimate is optimal (11–30°C & 20–60% moisture). Nutrient uptake efficiency is at peak."
+    )
+    private val IOT_ADVICE_BAD = t(
+        "Kondisi tanah kritis! Suhu & kelembaban keduanya di luar batas aman. Segera lakukan irigasi korektif dan penaungan/mulsa.",
+        "Critical soil stress! Both temperature and moisture are out of bounds. Trigger corrective irrigation and shade/mulching immediately."
+    )
+    private val IOT_ADVICE_UNKNOWN = t(
+        "Hubungkan sensor IoT atau aktifkan mode simulator untuk memantau kondisi tanah.",
+        "Connect an IoT probe or switch to Simulator mode to monitor field telemetry."
+    )
 
     val cropPresets: List<CropAgronomyPreset> = listOf(
         CropAgronomyPreset("padi", t("Padi Sawah", "Lowland Rice"), 115.0, 50.0, 60.0, 4.0, 1.15, 25, 25, 6.2),
@@ -82,6 +120,11 @@ object AgronomicCalculator {
         CropAgronomyPreset("nanas", t("Nanas", "Pineapple"), 110.0, 40.0, 140.0, 8.0, 0.65, 90, 40, 35.0),
         CropAgronomyPreset("sawi", t("Sawi / Sayuran Daun", "Leafy Greens"), 95.0, 45.0, 70.0, 10.0, 0.95, 25, 20, 16.0)
     )
+
+    private val cropPresetsById: Map<String, CropAgronomyPreset> = cropPresets.associateBy { it.id }
+
+    /** O(1) lookup by preset id, falling back safely to the first preset. */
+    fun findCropById(id: String): CropAgronomyPreset = cropPresetsById[id] ?: cropPresets.first()
 
     private fun nutrientMultiplier(rating: NutrientRating): Double = when (rating) {
         NutrientRating.LOW -> 1.25
@@ -103,9 +146,9 @@ object AgronomicCalculator {
         val neededP = crop.p2o5KgPerHa * nutrientMultiplier(soil.phosphorus) * safeAreaHa
         val neededK = crop.k2oKgPerHa * nutrientMultiplier(soil.potassium) * safeAreaHa
 
-        val organicBoost = when (soil.fertilityScore) {
-            in 0..59 -> 1.35
-            in 60..79 -> 1.1
+        val organicBoost = when {
+            soil.fertilityScore in 0..59 -> 1.35
+            soil.fertilityScore in 60..79 -> 1.1
             else -> 0.85
         }
         val compostKg = crop.compostTonPerHa * 1000.0 * organicBoost * safeAreaHa
@@ -137,14 +180,11 @@ object AgronomicCalculator {
         if (abs(delta) < 0.15f) {
             return PhAmendmentPlan(
                 actionType = PhActionType.OPTIMAL_NO_CHANGE,
-                materialName = t("Tidak Perlu Amelioran", "No Amendment Needed"),
+                materialName = PH_OPTIMAL_MATERIAL,
                 totalKg = 0.0,
                 kgPerSquareMeter = 0.0,
                 deltaPh = delta,
-                advice = t(
-                    "pH tanah Anda sudah sangat dekat dengan target ideal. Fokuskan pada pemberian kompos rutin untuk menjaga kestabilan pH.",
-                    "Your soil pH is already within the ideal target range. Maintain pH stability with seasonal compost applications."
-                )
+                advice = PH_OPTIMAL_ADVICE
             )
         }
 
@@ -154,14 +194,11 @@ object AgronomicCalculator {
             val totalKg = kgPerM2 * safeArea
             PhAmendmentPlan(
                 actionType = PhActionType.RAISE_WITH_DOLOMITE,
-                materialName = t("Kapur Dolomit (CaMg(CO₃)₂)", "Dolomite Lime (CaMg(CO₃)₂)"),
+                materialName = PH_DOLOMITE_MATERIAL,
                 totalKg = totalKg,
                 kgPerSquareMeter = kgPerM2,
                 deltaPh = delta,
-                advice = t(
-                    "Tebarkan dolomit merata dan campurkan ke lapisan olah (15–20 cm) minimal 14 hari sebelum tanam agar reaksi penetralan optimal.",
-                    "Broadcast dolomite evenly and incorporate into the top 15–20 cm at least 14 days prior to planting for full neutralization."
-                )
+                advice = PH_DOLOMITE_ADVICE
             )
         } else {
             // Elemental sulfur ~0.075 kg / m² per 1.0 pH drop * buffer capacity
@@ -169,14 +206,11 @@ object AgronomicCalculator {
             val totalKg = kgPerM2 * safeArea
             PhAmendmentPlan(
                 actionType = PhActionType.LOWER_WITH_SULFUR,
-                materialName = t("Belerang Unsur / Pupuk ZA", "Elemental Sulfur / Ammonium Sulfate"),
+                materialName = PH_SULFUR_MATERIAL,
                 totalKg = totalKg,
                 kgPerSquareMeter = kgPerM2,
                 deltaPh = delta,
-                advice = t(
-                    "Aplikasikan belerang secara bertahap bersama bahan organik (kompos) 3–4 minggu sebelum tanam agar mikroba tanah mengoksidasi belerang dengan aman.",
-                    "Incorporate elemental sulfur gradually alongside organic compost 3–4 weeks ahead of planting for safe microbial acidification."
-                )
+                advice = PH_SULFUR_ADVICE
             )
         }
     }
@@ -276,8 +310,8 @@ object AgronomicCalculator {
      * Both in range -> GOOD, one out of range -> AVERAGE, both out of range -> BAD.
      */
     fun evaluateIotCondition(temperatureCelsius: Float, moisturePercent: Float): SoilConditionStatus {
-        val tempOk = temperatureCelsius in 11f..30f
-        val moistureOk = moisturePercent in 20f..60f
+        val tempOk = temperatureCelsius >= 11f && temperatureCelsius <= 30f
+        val moistureOk = moisturePercent >= 20f && moisturePercent <= 60f
         return when {
             tempOk && moistureOk -> SoilConditionStatus.GOOD
             tempOk || moistureOk -> SoilConditionStatus.AVERAGE
@@ -288,32 +322,39 @@ object AgronomicCalculator {
     fun iotFieldAdvice(temperatureCelsius: Float, moisturePercent: Float): BilingualText {
         val status = evaluateIotCondition(temperatureCelsius, moisturePercent)
         return when (status) {
-            SoilConditionStatus.GOOD -> t(
-                "Kondisi mikroklimat tanah ideal (suhu 11–30°C & kelembaban 20–60%). Tanaman dapat menyerap hara secara optimal.",
-                "Root-zone microclimate is optimal (11–30°C & 20–60% moisture). Nutrient uptake efficiency is at peak."
-            )
+            SoilConditionStatus.GOOD -> IOT_ADVICE_GOOD
             SoilConditionStatus.AVERAGE -> when {
-                moisturePercent < 20f -> t(
-                    "Tanah mulai kering (${moisturePercent.roundToInt()}%). Jadwalkan penyiraman segera agar tanaman tidak stres air.",
-                    "Soil is drying out (${moisturePercent.roundToInt()}%). Schedule watering soon to avoid moisture stress."
-                )
-                moisturePercent > 60f -> t(
-                    "Kelembaban terlalu tinggi (${moisturePercent.roundToInt()}%). Periksa drainase agar akar tidak kekurangan oksigen.",
-                    "Soil moisture is high (${moisturePercent.roundToInt()}%). Check drainage to prevent root hypoxia."
-                )
-                else -> t(
-                    "Suhu tanah di luar rentang ideal (${"%.1f".format(temperatureCelsius)}°C). Tambahkan mulsa organik untuk menstabilkan suhu permukaan.",
-                    "Soil temperature is outside ideal range (${"%.1f".format(temperatureCelsius)}°C). Add organic mulch to buffer root temperatures."
-                )
+                moisturePercent < 20f -> {
+                    val pct = moisturePercent.roundToInt()
+                    t(
+                        "Tanah mulai kering ($pct%). Jadwalkan penyiraman segera agar tanaman tidak stres air.",
+                        "Soil is drying out ($pct%). Schedule watering soon to avoid moisture stress."
+                    )
+                }
+                moisturePercent > 60f -> {
+                    val pct = moisturePercent.roundToInt()
+                    t(
+                        "Kelembaban terlalu tinggi ($pct%). Periksa drainase agar akar tidak kekurangan oksigen.",
+                        "Soil moisture is high ($pct%). Check drainage to prevent root hypoxia."
+                    )
+                }
+                else -> {
+                    val tempStr = formatTenths(temperatureCelsius)
+                    t(
+                        "Suhu tanah di luar rentang ideal ($tempStr°C). Tambahkan mulsa organik untuk menstabilkan suhu permukaan.",
+                        "Soil temperature is outside ideal range ($tempStr°C). Add organic mulch to buffer root temperatures."
+                    )
+                }
             }
-            SoilConditionStatus.BAD -> t(
-                "Kondisi tanah kritis! Suhu & kelembaban keduanya di luar batas aman. Segera lakukan irigasi korektif dan penaungan/mulsa.",
-                "Critical soil stress! Both temperature and moisture are out of bounds. Trigger corrective irrigation and shade/mulching immediately."
-            )
-            SoilConditionStatus.UNKNOWN -> t(
-                "Hubungkan sensor IoT atau aktifkan mode simulator untuk memantau kondisi tanah.",
-                "Connect an IoT probe or switch to Simulator mode to monitor field telemetry."
-            )
+            SoilConditionStatus.BAD -> IOT_ADVICE_BAD
+            SoilConditionStatus.UNKNOWN -> IOT_ADVICE_UNKNOWN
         }
+    }
+
+    private fun formatTenths(value: Float): String {
+        val scaled = (value * 10f).roundToInt()
+        val whole = scaled / 10
+        val frac = abs(scaled % 10)
+        return if (scaled < 0 && whole == 0) "-0.$frac" else "$whole.$frac"
     }
 }

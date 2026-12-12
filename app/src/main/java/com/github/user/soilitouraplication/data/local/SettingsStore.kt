@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -18,12 +19,23 @@ import com.github.user.soilitouraplication.data.model.ModelSource
 import com.github.user.soilitouraplication.data.model.ThemePreference
 import com.github.user.soilitouraplication.data.model.UpdateFrequency
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "soilit_settings")
+private val Context.soilitSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "soilit_settings"
+)
 
-class SettingsStore(private val context: Context) {
+class SettingsStore(context: Context) {
+
+    private val dataStore: DataStore<Preferences> = context.applicationContext.soilitSettingsDataStore
+
+    private companion object {
+        val DEFAULT_SETTINGS = AppSettings()
+    }
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
@@ -52,10 +64,17 @@ class SettingsStore(private val context: Context) {
         val MODEL_NOTES = stringPreferencesKey("model_notes")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
-        val default = AppSettings()
+    val settingsFlow: Flow<AppSettings> = dataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { prefs -> mapPreferences(prefs) }
+        .distinctUntilChanged()
+
+    private fun mapPreferences(prefs: Preferences): AppSettings {
+        val default = DEFAULT_SETTINGS
         val defaultModel = default.activeModel
-        AppSettings(
+        return AppSettings(
             language = AppLanguage.fromCode(prefs[Keys.LANGUAGE]),
             theme = ThemePreference.fromKey(prefs[Keys.THEME]),
             userDisplayName = prefs[Keys.USER_NAME] ?: default.userDisplayName,
@@ -87,30 +106,30 @@ class SettingsStore(private val context: Context) {
     suspend fun current(): AppSettings = settingsFlow.first()
 
     suspend fun setLanguage(language: AppLanguage) {
-        context.dataStore.edit { it[Keys.LANGUAGE] = language.code }
+        dataStore.edit { it[Keys.LANGUAGE] = language.code }
     }
 
     suspend fun setTheme(theme: ThemePreference) {
-        context.dataStore.edit { it[Keys.THEME] = theme.storageKey }
+        dataStore.edit { it[Keys.THEME] = theme.storageKey }
     }
 
     suspend fun setUserProfile(name: String, email: String) {
-        context.dataStore.edit {
+        dataStore.edit {
             it[Keys.USER_NAME] = name.trim().ifBlank { "Agronomist" }
             it[Keys.USER_EMAIL] = email.trim()
         }
     }
 
     suspend fun setInferenceMode(mode: InferenceMode) {
-        context.dataStore.edit { it[Keys.INFERENCE_MODE] = mode.storageKey }
+        dataStore.edit { it[Keys.INFERENCE_MODE] = mode.storageKey }
     }
 
     suspend fun setHybridThreshold(threshold: Float) {
-        context.dataStore.edit { it[Keys.HYBRID_THRESHOLD] = threshold.coerceIn(0.4f, 0.95f) }
+        dataStore.edit { it[Keys.HYBRID_THRESHOLD] = threshold.coerceIn(0.4f, 0.95f) }
     }
 
     suspend fun setUpdateSchedule(frequency: UpdateFrequency, wifiOnly: Boolean) {
-        context.dataStore.edit {
+        dataStore.edit {
             it[Keys.UPDATE_FREQUENCY] = frequency.storageKey
             it[Keys.UPDATE_WIFI_ONLY] = wifiOnly
         }
@@ -122,7 +141,7 @@ class SettingsStore(private val context: Context) {
         modelManifestUrl: String,
         iotSensorUrl: String
     ) {
-        context.dataStore.edit {
+        dataStore.edit {
             if (backendBaseUrl.isNotBlank()) it[Keys.BACKEND_BASE_URL] = backendBaseUrl.trim()
             if (cloudInferenceUrl.isNotBlank()) it[Keys.CLOUD_INFERENCE_URL] = cloudInferenceUrl.trim()
             if (modelManifestUrl.isNotBlank()) it[Keys.MODEL_MANIFEST_URL] = modelManifestUrl.trim()
@@ -131,11 +150,11 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setIotSensorUrl(url: String) {
-        context.dataStore.edit { it[Keys.IOT_SENSOR_URL] = url.trim() }
+        dataStore.edit { it[Keys.IOT_SENSOR_URL] = url.trim() }
     }
 
     suspend fun setActiveModel(info: ActiveModelInfo) {
-        context.dataStore.edit {
+        dataStore.edit {
             it[Keys.MODEL_NAME] = info.modelName
             it[Keys.MODEL_VERSION] = info.version
             it[Keys.MODEL_VERSION_CODE] = info.versionCode

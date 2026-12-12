@@ -1,8 +1,11 @@
 package com.github.user.soilitouraplication.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -34,7 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +77,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val EditorialCardShape = RoundedCornerShape(18.dp)
+private val ThumbnailShape = RoundedCornerShape(14.dp)
+private val SecondaryActionShape = RoundedCornerShape(12.dp)
+
 @Composable
 fun HomeScreen(
     settings: AppSettings,
@@ -92,6 +103,16 @@ fun HomeScreen(
     val strings = LocalStrings.current
     val lang = LocalLanguage.current
     val ios = LocalIosColors.current
+    val haptics = LocalHapticFeedback.current
+
+    val cardBorder = remember(ios.hairline) {
+        BorderStroke(0.5.dp, ios.hairline.copy(alpha = 0.62f))
+    }
+
+    val dateFormatter = remember(lang) {
+        val locale = if (lang == AppLanguage.INDONESIAN) Locale.forLanguageTag("id-ID") else Locale.US
+        SimpleDateFormat("dd MMM • HH:mm", locale)
+    }
 
     val modelBadge = remember(settings.inferenceMode, settings.activeModel.version) {
         val engine = when (settings.inferenceMode) {
@@ -100,6 +121,44 @@ fun HomeScreen(
             InferenceMode.CLOUD_API -> "Cloud API"
         }
         "$engine • ${settings.activeModel.version.removeSuffix("-bundled")}"
+    }
+
+    val greetingText = remember(strings.greetingPrefix, settings.userDisplayName) {
+        "${strings.greetingPrefix.uppercase()} ${settings.userDisplayName.uppercase()}"
+    }
+
+    val onToggleLanguagePress = remember(onToggleLanguage, haptics) {
+        {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onToggleLanguage()
+        }
+    }
+    val onCycleThemePress = remember(onCycleTheme, haptics) {
+        {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onCycleTheme()
+        }
+    }
+    val onOpenScannerPress = remember(onOpenScanner, haptics) {
+        {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onOpenScanner()
+        }
+    }
+    val onOpenIotPress = remember(onOpenIot, haptics) {
+        {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onOpenIot()
+        }
+    }
+    val onOpenModelHubPress = remember(onOpenModelHub, haptics) {
+        {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onOpenModelHub()
+        }
+    }
+    val onOpenCalculatorWorkspace = remember(onOpenCalculator, latestScan?.soilKey) {
+        { onOpenCalculator(latestScan?.soilKey) }
     }
 
     LazyColumn(
@@ -111,7 +170,7 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         // 1. Crisp Apple iOS Large Title Navigation Header
-        item(key = "header") {
+        item(key = "header", contentType = "home_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -123,27 +182,32 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${strings.greetingPrefix.uppercase()} ${settings.userDisplayName.uppercase()}",
+                        text = greetingText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.6.sp
                         ),
-                        color = ios.tertiaryLabel
+                        color = ios.tertiaryLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(8.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         IosLanguageCapsule(
                             language = settings.language,
-                            onToggle = onToggleLanguage
+                            onToggle = onToggleLanguagePress
                         )
                         Box(
                             modifier = Modifier
                                 .size(30.dp)
                                 .clip(CircleShape)
                                 .background(ios.fill)
-                                .clickable(onClick = onCycleTheme),
+                                .border(0.5.dp, ios.hairline.copy(alpha = 0.45f), CircleShape)
+                                .clickable(onClick = onCycleThemePress),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -180,122 +244,55 @@ fun HomeScreen(
         }
 
         // 2. Editorial Summary Card (Apple Health / Weather Style)
-        item(key = "hero_summary") {
+        item(
+            key = "hero_summary",
+            contentType = if (latestScan != null) "latest_soil_summary" else "empty_hero_card"
+        ) {
             if (latestScan != null) {
+                val latestDateLabel = remember(latestScan.createdAtMillis, dateFormatter) {
+                    dateFormatter.format(Date(latestScan.createdAtMillis))
+                }
+                val onViewReport = remember(onOpenScanResult, latestScan.id, haptics) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenScanResult(latestScan.id)
+                    }
+                }
+                val onCalcForLatest = remember(onOpenCalculator, latestScan.soilKey, haptics) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenCalculator(latestScan.soilKey)
+                    }
+                }
                 LatestSoilSummaryCard(
                     record = latestScan,
-                    onViewReport = { onOpenScanResult(latestScan.id) },
-                    onOpenCalculator = { onOpenCalculator(latestScan.soilKey) },
-                    onScanAgain = onOpenScanner
+                    dateLabel = latestDateLabel,
+                    cardBorder = cardBorder,
+                    onViewReport = onViewReport,
+                    onOpenCalculator = onCalcForLatest,
+                    onScanAgain = onOpenScannerPress
                 )
             } else {
-                EmptyWelcomeSummaryCard(
+                EmptyHeroCard(
                     modelBadge = modelBadge,
-                    onScanClick = onOpenScanner,
-                    onModelHubClick = onOpenModelHub
+                    cardBorder = cardBorder,
+                    onScanClick = onOpenScannerPress,
+                    onModelHubClick = onOpenModelHubPress
                 )
             }
         }
 
         // 3. Apple Health Style Live Sensor Vitals Card
-        item(key = "iot_vitals") {
-            IosGroupedSection(
-                header = strings.actionIotMonitor
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenIot)
-                        .padding(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = IosIcons.Sensor,
-                                contentDescription = null,
-                                tint = IosSystemBlue,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = iotReading.sensorLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ios.secondaryLabel
-                            )
-                        }
-                        ConditionStatusPill(status = iotReading.condition)
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = IosIcons.Thermometer,
-                                    contentDescription = null,
-                                    tint = IosSystemOrange,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = strings.temperatureLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ios.secondaryLabel
-                                )
-                            }
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                text = "${"%.1f".format(iotReading.temperatureCelsius)}°C",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = ios.label
-                            )
-                        }
-
-                        VerticalDivider(
-                            modifier = Modifier
-                                .height(42.dp)
-                                .padding(horizontal = 14.dp),
-                            thickness = 0.5.dp,
-                            color = ios.hairline
-                        )
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = IosIcons.Droplet,
-                                    contentDescription = null,
-                                    tint = IosSystemBlue,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = strings.moistureLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ios.secondaryLabel
-                                )
-                            }
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                text = "${iotReading.moisturePercent.toInt()}%",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = ios.label
-                            )
-                        }
-                    }
-                }
-            }
+        item(key = "iot_vitals", contentType = "iot_live_card") {
+            IotLiveCard(
+                iotReading = iotReading,
+                cardBorder = cardBorder,
+                onClick = onOpenIotPress
+            )
         }
 
-        // 4. Clean iOS Inset Grouped Workspace List (Replaces AI-slop pastel bento soup!)
-        item(key = "workspace_list") {
+        // 4. Clean iOS Inset Grouped Workspace List
+        item(key = "workspace_list", contentType = "workspace_grouped_list") {
             IosGroupedSection(
                 header = if (lang == AppLanguage.INDONESIAN) "Alat & Kecerdasan AI" else "Agronomy & AI"
             ) {
@@ -322,7 +319,7 @@ fun HomeScreen(
                     subtitle = strings.actionCalculatorSub,
                     icon = IosIcons.Calculator,
                     iconBg = IosSystemIndigo,
-                    onClick = { onOpenCalculator(latestScan?.soilKey) }
+                    onClick = onOpenCalculatorWorkspace
                 )
                 IosHairline(startInset = 59.dp)
                 IosListRow(
@@ -344,8 +341,8 @@ fun HomeScreen(
             }
         }
 
-        // 5. Editorial Agronomy Insights Carousel
-        item(key = "insights") {
+        // 5. Editorial Agronomy Insights Carousel (Apple Health Highlights Style)
+        item(key = "insights", contentType = "insights_carousel") {
             Column {
                 Text(
                     text = strings.campaignsTitle.uppercase(),
@@ -360,10 +357,21 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(campaigns, key = { it.id }) { article ->
+                    items(
+                        items = campaigns,
+                        key = { it.id },
+                        contentType = { "editorial_insight_card" }
+                    ) { article ->
+                        val onArticlePress = remember(onOpenArticle, article.id, haptics) {
+                            {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenArticle(article.id)
+                            }
+                        }
                         IosEditorialInsightCard(
                             article = article,
-                            onClick = { onOpenArticle(article.id) }
+                            cardBorder = cardBorder,
+                            onClick = onArticlePress
                         )
                     }
                 }
@@ -373,74 +381,102 @@ fun HomeScreen(
 }
 
 @Composable
-private fun EmptyWelcomeSummaryCard(
+private fun EmptyHeroCard(
     modelBadge: String,
+    cardBorder: BorderStroke,
     onScanClick: () -> Unit,
     onModelHubClick: () -> Unit
 ) {
     val strings = LocalStrings.current
     val ios = LocalIosColors.current
 
-    IosGroupedSection {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = strings.tagline,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = ios.accent
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(ios.accentSoft)
-                        .clickable(onClick = onModelHubClick)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = EditorialCardShape,
+            color = ios.card,
+            border = cardBorder
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = modelBadge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = ios.accent
+                        text = strings.tagline,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.15.sp
+                        ),
+                        color = ios.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(PillShape)
+                            .background(ios.accentSoft)
+                            .border(0.5.dp, ios.accent.copy(alpha = 0.22f), PillShape)
+                            .clickable(onClick = onModelHubClick)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = modelBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ios.accent,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = strings.noScansYetTitle,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 26.sp
+                    ),
+                    color = ios.label
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = strings.noScansYetDesc,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                    color = ios.secondaryLabel
+                )
+                Spacer(Modifier.height(18.dp))
+                Button(
+                    onClick = onScanClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = PillShape,
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 0.dp,
+                        pressedElevation = 0.dp
+                    ),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ios.accent,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(
+                        imageVector = IosIcons.Camera,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = strings.scanNowCta,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = strings.noScansYetTitle,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = ios.label
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = strings.noScansYetDesc,
-                style = MaterialTheme.typography.bodyMedium,
-                color = ios.secondaryLabel
-            )
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = onScanClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                shape = RoundedCornerShape(13.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ios.accent,
-                    contentColor = Color.White
-                )
-            ) {
-                Icon(
-                    imageVector = IosIcons.Camera,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = strings.scanNowCta,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                )
             }
         }
     }
@@ -449,6 +485,8 @@ private fun EmptyWelcomeSummaryCard(
 @Composable
 private fun LatestSoilSummaryCard(
     record: ScanRecord,
+    dateLabel: String,
+    cardBorder: BorderStroke,
     onViewReport: () -> Unit,
     onOpenCalculator: () -> Unit,
     onScanAgain: () -> Unit
@@ -456,128 +494,387 @@ private fun LatestSoilSummaryCard(
     val strings = LocalStrings.current
     val lang = LocalLanguage.current
     val ios = LocalIosColors.current
-    val profile = SoilCatalog.findByKey(record.soilKey)
-    val dateLabel = remember(record.createdAtMillis) {
-        SimpleDateFormat("dd MMM • HH:mm", Locale.getDefault()).format(Date(record.createdAtMillis))
+
+    val profile = remember(record.soilKey) { SoilCatalog.findByKey(record.soilKey) }
+    val topCropNames = remember(profile, lang) {
+        profile.crops.take(3).map { it.displayName(lang) }
+    }
+    val imgFile = remember(record.imagePath) {
+        if (record.imagePath.isNotBlank()) {
+            File(record.imagePath).takeIf { it.exists() }
+        } else {
+            null
+        }
+    }
+    val confidenceText = remember(record.confidence) { "${(record.confidence * 100).toInt()}%" }
+    val phRangeText = remember(profile) { "${profile.phMin}–${profile.phMax}" }
+    val fertilityText = remember(profile) { "${profile.fertilityScore}/100" }
+    val cropsCaption = if (lang == AppLanguage.INDONESIAN) "Tanaman Unggulan" else "Top Recommended Crops"
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Text(
+            text = strings.latestSoilTitle.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.5.sp
+            ),
+            color = ios.tertiaryLabel,
+            modifier = Modifier.padding(start = 14.dp, bottom = 7.dp)
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = EditorialCardShape,
+            color = ios.card,
+            border = cardBorder
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onViewReport)
+                    .padding(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (imgFile != null) {
+                        AsyncImage(
+                            model = imgFile,
+                            contentDescription = profile.name.get(lang),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(ThumbnailShape)
+                                .border(0.5.dp, ios.hairline.copy(alpha = 0.5f), ThumbnailShape)
+                        )
+                    } else {
+                        SoilStrataSwatch(profile.primarySwatchHex, profile.secondarySwatchHex, 58.dp)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = profile.name.get(lang),
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ios.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${profile.scientificName} • $dateLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ios.secondaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    IosRingGauge(
+                        score = profile.fertilityScore,
+                        ringSize = 58.dp,
+                        activeColor = ios.accent
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                IosHairline(startInset = 0.dp)
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MiniStat(
+                        label = strings.confidenceLabel,
+                        value = confidenceText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .padding(horizontal = 10.dp),
+                        thickness = 0.5.dp,
+                        color = ios.hairline.copy(alpha = 0.65f)
+                    )
+                    MiniStat(
+                        label = strings.phRangeLabel,
+                        value = phRangeText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .padding(horizontal = 10.dp),
+                        thickness = 0.5.dp,
+                        color = ios.hairline.copy(alpha = 0.65f)
+                    )
+                    MiniStat(
+                        label = strings.fertilityLabel,
+                        value = fertilityText,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (topCropNames.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    IosHairline(startInset = 0.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = IosIcons.Leaf,
+                            contentDescription = null,
+                            tint = ios.accent,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = cropsCaption,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = ios.tertiaryLabel
+                        )
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        topCropNames.forEach { cropName ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(PillShape)
+                                    .background(ios.accentSoft)
+                                    .border(0.5.dp, ios.accent.copy(alpha = 0.2f), PillShape)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = cropName,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.sp
+                                    ),
+                                    color = ios.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onViewReport,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = PillShape,
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp
+                        ),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ios.accent,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Text(
+                            text = strings.viewLabReport,
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .clip(SecondaryActionShape)
+                            .background(ios.fill)
+                            .clickable(onClick = onOpenCalculator)
+                            .padding(horizontal = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = strings.openInCalculator,
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                            color = ios.label,
+                            maxLines = 1
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(SecondaryActionShape)
+                            .background(ios.accentSoft)
+                            .border(0.5.dp, ios.accent.copy(alpha = 0.2f), SecondaryActionShape)
+                            .clickable(onClick = onScanAgain),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = IosIcons.Camera,
+                            contentDescription = strings.navScan,
+                            tint = ios.accent,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IotLiveCard(
+    iotReading: IotReading,
+    cardBorder: BorderStroke,
+    onClick: () -> Unit
+) {
+    val strings = LocalStrings.current
+    val ios = LocalIosColors.current
+
+    val formattedTemp = remember(iotReading.temperatureCelsius) {
+        String.format(Locale.US, "%.1f°C", iotReading.temperatureCelsius)
+    }
+    val formattedMoisture = remember(iotReading.moisturePercent) {
+        "${iotReading.moisturePercent.toInt()}%"
     }
 
-    IosGroupedSection(header = strings.latestSoilTitle) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onViewReport)
-                .padding(16.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Text(
+            text = strings.actionIotMonitor.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.5.sp
+            ),
+            color = ios.tertiaryLabel,
+            modifier = Modifier.padding(start = 14.dp, bottom = 7.dp)
+        )
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            shape = EditorialCardShape,
+            color = ios.card,
+            border = cardBorder
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
             ) {
-                val imgFile = remember(record.imagePath) { File(record.imagePath) }
-                if (imgFile.exists()) {
-                    AsyncImage(
-                        model = imgFile,
-                        contentDescription = profile.name.get(lang),
-                        contentScale = ContentScale.Crop,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = IosIcons.Sensor,
+                            contentDescription = null,
+                            tint = IosSystemBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = iotReading.sensorLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ios.secondaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ConditionStatusPill(status = iotReading.condition)
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = IosIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = ios.tertiaryLabel.copy(alpha = 0.72f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = IosIcons.Thermometer,
+                                contentDescription = null,
+                                tint = IosSystemOrange,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = strings.temperatureLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ios.secondaryLabel
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = formattedTemp,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = ios.label
+                        )
+                    }
+
+                    VerticalDivider(
                         modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .height(42.dp)
+                            .padding(horizontal = 14.dp),
+                        thickness = 0.5.dp,
+                        color = ios.hairline.copy(alpha = 0.72f)
                     )
-                } else {
-                    SoilStrataSwatch(profile.primarySwatchHex, profile.secondarySwatchHex, 58.dp)
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = profile.name.get(lang),
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = ios.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${profile.scientificName} • $dateLabel",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ios.secondaryLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                IosRingGauge(
-                    score = profile.fertilityScore,
-                    ringSize = 58.dp,
-                    activeColor = ios.accent
-                )
-            }
 
-            Spacer(Modifier.height(14.dp))
-            IosHairline(startInset = 0.dp)
-            Spacer(Modifier.height(12.dp))
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                MiniStat(
-                    label = strings.confidenceLabel,
-                    value = "${(record.confidence * 100).toInt()}%",
-                    modifier = Modifier.weight(1f)
-                )
-                MiniStat(
-                    label = strings.phRangeLabel,
-                    value = "${profile.phMin}–${profile.phMax}",
-                    modifier = Modifier.weight(1f)
-                )
-                MiniStat(
-                    label = strings.fertilityLabel,
-                    value = "${profile.fertilityScore}/100",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onViewReport,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ios.accent,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text(strings.viewLabReport, style = MaterialTheme.typography.labelLarge)
-                }
-                Box(
-                    modifier = Modifier
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ios.fill)
-                        .clickable(onClick = onOpenCalculator)
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = strings.openInCalculator,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = ios.label
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ios.accentSoft)
-                        .clickable(onClick = onScanAgain),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = IosIcons.Camera,
-                        contentDescription = strings.navScan,
-                        tint = ios.accent,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = IosIcons.Droplet,
+                                contentDescription = null,
+                                tint = IosSystemBlue,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = strings.moistureLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ios.secondaryLabel
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = formattedMoisture,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = ios.label
+                        )
+                    }
                 }
             }
         }
@@ -596,13 +893,18 @@ private fun MiniStat(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = ios.tertiaryLabel,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = ios.label
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum"
+            ),
+            color = ios.label,
+            maxLines = 1
         )
     }
 }
@@ -610,39 +912,89 @@ private fun MiniStat(
 @Composable
 private fun IosEditorialInsightCard(
     article: CampaignArticle,
+    cardBorder: BorderStroke,
     onClick: () -> Unit
 ) {
     val lang = LocalLanguage.current
     val ios = LocalIosColors.current
+
+    val (pillBg, pillFg) = remember(article.accentHex, ios.isDark) {
+        val raw = Color(article.accentHex)
+        if (ios.isDark) {
+            raw.copy(alpha = 0.24f) to lerp(raw, Color.White, 0.52f)
+        } else {
+            raw.copy(alpha = 0.11f) to raw
+        }
+    }
+    val readTimeText = remember(article.readTimeMinutes) { "${article.readTimeMinutes} min" }
+
     Surface(
-        modifier = Modifier
-            .width(268.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = ios.card
+        onClick = onClick,
+        modifier = Modifier.width(276.dp),
+        shape = EditorialCardShape,
+        color = ios.card,
+        border = cardBorder
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(Color(article.accentHex))
-                )
-                Text(
-                    text = "${article.category.get(lang)} • ${article.readTimeMinutes} min",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = ios.tertiaryLabel
-                )
+                        .weight(1f, fill = false)
+                        .clip(PillShape)
+                        .background(pillBg)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(pillFg)
+                    )
+                    Text(
+                        text = article.category.get(lang),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.1.sp
+                        ),
+                        color = pillFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = IosIcons.Clock,
+                        contentDescription = null,
+                        tint = ios.tertiaryLabel,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = readTimeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = ios.tertiaryLabel,
+                        maxLines = 1
+                    )
+                }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = article.title.get(lang),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 22.sp
+                ),
                 color = ios.label,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -650,7 +1002,9 @@ private fun IosEditorialInsightCard(
             Spacer(Modifier.height(6.dp))
             Text(
                 text = article.summary.get(lang),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    lineHeight = 21.sp
+                ),
                 color = ios.secondaryLabel,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis

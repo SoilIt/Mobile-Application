@@ -1,6 +1,7 @@
 package com.github.user.soilitouraplication.data.model
 
 import androidx.compose.runtime.Immutable
+import java.util.Locale
 
 enum class SoilConditionStatus(val apiLabel: String) {
     GOOD("Good"),
@@ -9,7 +10,7 @@ enum class SoilConditionStatus(val apiLabel: String) {
     UNKNOWN("Unknown");
 
     companion object {
-        fun fromLabel(label: String?): SoilConditionStatus = when (label?.trim()?.lowercase()) {
+        fun fromLabel(label: String?): SoilConditionStatus = when (label?.trim()?.lowercase(Locale.ROOT)) {
             "good", "baik", "optimal" -> GOOD
             "average", "sedang", "cukup", "moderate" -> AVERAGE
             "bad", "buruk", "critical", "poor" -> BAD

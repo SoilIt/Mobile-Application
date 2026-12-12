@@ -70,12 +70,12 @@ data class ModelManifest(
 sealed interface ModelUpdateStatus {
     data object Idle : ModelUpdateStatus
     data object Checking : ModelUpdateStatus
-    data class UpToDate(val currentVersion: String) : ModelUpdateStatus
-    data class UpdateAvailable(val manifest: ModelManifest) : ModelUpdateStatus
-    data class Downloading(val progressPercent: Int, val manifest: ModelManifest) : ModelUpdateStatus
-    data class Verifying(val manifest: ModelManifest) : ModelUpdateStatus
-    data class Success(val info: ActiveModelInfo) : ModelUpdateStatus
-    data class Error(val message: String) : ModelUpdateStatus
+    @Immutable data class UpToDate(val currentVersion: String) : ModelUpdateStatus
+    @Immutable data class UpdateAvailable(val manifest: ModelManifest) : ModelUpdateStatus
+    @Immutable data class Downloading(val progressPercent: Int, val manifest: ModelManifest) : ModelUpdateStatus
+    @Immutable data class Verifying(val manifest: ModelManifest) : ModelUpdateStatus
+    @Immutable data class Success(val info: ActiveModelInfo) : ModelUpdateStatus
+    @Immutable data class Error(val message: String) : ModelUpdateStatus
 }
 
 @Immutable

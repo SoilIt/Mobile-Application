@@ -14,16 +14,24 @@ android {
         applicationId "com.github.user.soilitouraplication"
         minSdk 24
         targetSdk 35
-        versionCode 210
-        versionName "2.1.0"
+        versionCode 220
+        versionName "2.2.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary true
         }
-        // Keep only ABIs actually needed by modern Android phones + x86_64 emulator
-        ndk {
-            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
+        // Strip ~80 unused AndroidX/Material3 locale tables from resources.arsc
+        resourceConfigurations += ['en', 'in']
+    }
+
+    // Per-ABI lean APKs (plus universal APK) for minimal download & install footprint
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'armeabi-v7a', 'arm64-v8a', 'x86_64'
+            universalApk true
         }
     }
 
@@ -31,6 +39,7 @@ android {
         release {
             minifyEnabled true
             shrinkResources true
+            signingConfig signingConfigs.debug
             proguardFiles(
                 getDefaultProguardFile('proguard-android-optimize.txt'),
                 'proguard-rules.pro'
@@ -60,13 +69,21 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // Deflate-compress native libs (libtensorflowlite_jni.so) inside APK (~60% smaller)
+            useLegacyPackaging = true
+        }
         resources {
             excludes += [
                 '/META-INF/{AL2.0,LGPL2.1}',
                 'META-INF/DEPENDENCIES',
                 'META-INF/LICENSE*',
                 'META-INF/NOTICE*',
-                '**/*.kotlin_builtins'
+                'META-INF/versions/**',
+                '**/*.kotlin_builtins',
+                '**/*.proto',
+                'DebugProbesKt.bin',
+                'kotlin-tooling-metadata.json'
             ]
         }
     }

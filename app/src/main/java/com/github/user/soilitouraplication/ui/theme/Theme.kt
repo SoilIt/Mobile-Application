@@ -1,6 +1,8 @@
 package com.github.user.soilitouraplication.ui.theme
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -9,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -47,7 +50,7 @@ private val LightIosPalette = IosColors(
     accentSoft = IosEmeraldSoftLight,
     earth = IosEarthLight,
     earthSoft = IosEarthSoftLight,
-    tabBarBackground = Color(0xFFFBFBFD)
+    tabBarBackground = Color(0xFFFCFDFE)
 )
 
 private val DarkIosPalette = IosColors(
@@ -55,7 +58,7 @@ private val DarkIosPalette = IosColors(
     groupedBackground = IosDarkGroupedBg,
     card = IosDarkCard,
     fill = IosDarkElevated,
-    secondaryFill = Color(0xFF242426),
+    secondaryFill = Color(0xFF1D1F23),
     hairline = IosDarkHairline,
     label = IosDarkLabel,
     secondaryLabel = IosDarkSecondaryLabel,
@@ -64,7 +67,7 @@ private val DarkIosPalette = IosColors(
     accentSoft = IosEmeraldSoftDark,
     earth = IosEarthDark,
     earthSoft = IosEarthSoftDark,
-    tabBarBackground = Color(0xFF121214)
+    tabBarBackground = Color(0xFF111214)
 )
 
 val LocalIosColors = staticCompositionLocalOf { LightIosPalette }
@@ -73,7 +76,7 @@ private val LightMaterialColors = lightColorScheme(
     primary = IosEmeraldLight,
     onPrimary = Color.White,
     primaryContainer = IosEmeraldSoftLight,
-    onPrimaryContainer = Color(0xFF0A3621),
+    onPrimaryContainer = Color(0xFF0A3822),
     secondary = IosEarthLight,
     onSecondary = Color.White,
     secondaryContainer = IosEarthSoftLight,
@@ -88,6 +91,11 @@ private val LightMaterialColors = lightColorScheme(
     onSurface = IosLightLabel,
     surfaceVariant = IosLightFill,
     onSurfaceVariant = IosLightSecondaryLabel,
+    surfaceContainerLowest = IosLightCard,
+    surfaceContainerLow = IosLightGroupedBg,
+    surfaceContainer = IosLightSecondaryFill,
+    surfaceContainerHigh = IosLightFill,
+    surfaceContainerHighest = IosLightFill,
     outline = IosLightHairline,
     outlineVariant = IosLightHairline,
     error = IosSystemRed,
@@ -100,7 +108,7 @@ private val DarkMaterialColors = darkColorScheme(
     primary = IosEmeraldDark,
     onPrimary = Color(0xFF042613),
     primaryContainer = IosEmeraldSoftDark,
-    onPrimaryContainer = Color(0xFFA7F3C5),
+    onPrimaryContainer = Color(0xFFA7F5C6),
     secondary = IosEarthDark,
     onSecondary = Color(0xFF2A1606),
     secondaryContainer = IosEarthSoftDark,
@@ -115,6 +123,11 @@ private val DarkMaterialColors = darkColorScheme(
     onSurface = IosDarkLabel,
     surfaceVariant = IosDarkElevated,
     onSurfaceVariant = IosDarkSecondaryLabel,
+    surfaceContainerLowest = IosDarkGroupedBg,
+    surfaceContainerLow = IosDarkCard,
+    surfaceContainer = Color(0xFF1D1F23),
+    surfaceContainerHigh = IosDarkElevated,
+    surfaceContainerHighest = IosDarkElevated,
     outline = IosDarkHairline,
     outlineVariant = IosDarkHairline,
     error = Color(0xFFFF453A),
@@ -138,12 +151,19 @@ fun SoilItTheme(
 
     val view = LocalView.current
     if (!view.isInEditMode) {
+        val insetsController = remember(view) {
+            view.context.findActivity()?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view)
+            }
+        }
+        val useLightSystemBars = !useDark
         SideEffect {
-            val window = (view.context as? Activity)?.window
-            if (window != null) {
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !useDark
-                    isAppearanceLightNavigationBars = !useDark
+            insetsController?.let { controller ->
+                if (controller.isAppearanceLightStatusBars != useLightSystemBars) {
+                    controller.isAppearanceLightStatusBars = useLightSystemBars
+                }
+                if (controller.isAppearanceLightNavigationBars != useLightSystemBars) {
+                    controller.isAppearanceLightNavigationBars = useLightSystemBars
                 }
             }
         }
@@ -156,4 +176,13 @@ fun SoilItTheme(
             content = content
         )
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
 }

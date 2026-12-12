@@ -11,6 +11,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -36,11 +37,27 @@ data class RemoteCampaignItem(
 class SoilItNetworkClient(
     private val gson: Gson = Gson()
 ) {
+    private companion object {
+        val MEDIA_TYPE_JPEG = "image/jpeg".toMediaType()
+    }
+
     val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(3, 30, TimeUnit.SECONDS))
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
+
+    /**
+     * Derived OkHttpClient for OTA `.tflite` model downloads (60s read timeout)
+     * sharing the exact same ConnectionPool and Dispatcher as [httpClient].
+     */
+    val downloadClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        httpClient.newBuilder()
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
 
     /**
      * Fetches a remote OTA TFLite Model Manifest JSON.
@@ -57,7 +74,7 @@ class SoilItNetworkClient(
                 if (!response.isSuccessful) {
                     error("HTTP ${response.code}: ${response.message}")
                 }
-                val body = response.body?.string() ?: error("Empty manifest response")
+                val body = response.body?.use { it.string() } ?: error("Empty manifest response")
                 val manifest = gson.fromJson(body, ModelManifest::class.java)
                     ?: error("Invalid manifest JSON")
                 if (manifest.modelUrl.isBlank()) {
@@ -84,7 +101,7 @@ class SoilItNetworkClient(
                 .addFormDataPart(
                     "file",
                     "soil_sample.jpg",
-                    imageBytes.toRequestBody("image/jpeg".toMediaType())
+                    imageBytes.toRequestBody(MEDIA_TYPE_JPEG)
                 )
                 .build()
 
@@ -98,7 +115,7 @@ class SoilItNetworkClient(
                 if (!response.isSuccessful) {
                     error("Cloud API HTTP ${response.code}: ${response.message}")
                 }
-                val raw = response.body?.string() ?: error("Empty Cloud API response")
+                val raw = response.body?.use { it.string() } ?: error("Empty Cloud API response")
                 parseCloudInferenceResponse(raw)
             }
         }
@@ -188,7 +205,7 @@ class SoilItNetworkClient(
                 if (!response.isSuccessful) {
                     error("Sensor HTTP ${response.code}: ${response.message}")
                 }
-                val raw = response.body?.string() ?: error("Empty sensor response")
+                val raw = response.body?.use { it.string() } ?: error("Empty sensor response")
                 val obj = JsonParser.parseString(raw).asJsonObject
                 val temp = obj.getFloatOrNull("temperature")
                     ?: obj.getFloatOrNull("soil_temperature")
@@ -230,7 +247,7 @@ class SoilItNetworkClient(
                 .addFormDataPart(
                     "file",
                     imageFile.name,
-                    imageFile.asRequestBody("image/jpeg".toMediaType())
+                    imageFile.asRequestBody(MEDIA_TYPE_JPEG)
                 )
                 .addFormDataPart("user_id", userId)
                 .addFormDataPart("soil_type", soilType)
@@ -244,7 +261,7 @@ class SoilItNetworkClient(
                 if (!response.isSuccessful) {
                     error("Backend sync failed: HTTP ${response.code}")
                 }
-                response.body?.string() ?: "Synced"
+                response.body?.use { it.string() } ?: "Synced"
             }
         }
     }
@@ -259,7 +276,7 @@ class SoilItNetworkClient(
                 val request = Request.Builder().url(url).build()
                 httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) error("HTTP ${response.code}")
-                    val raw = response.body?.string() ?: error("Empty response")
+                    val raw = response.body?.use { it.string() } ?: error("Empty response")
                     val root = JsonParser.parseString(raw).asJsonObject
                     val arr = root.getAsJsonArray("data") ?: return@runCatching emptyList()
                     arr.mapNotNull { elem ->
